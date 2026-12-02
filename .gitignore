@@ -3,3 +3,5 @@ cert/
 data.json
 build/
 dist/
+cloudflared.exe
+cloudflared.exe.part
