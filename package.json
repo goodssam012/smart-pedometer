@@ -5,7 +5,8 @@
   "main": "server.js",
   "private": true,
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "build:exe": "node build-exe.js"
   },
   "engines": {
     "node": ">=18"
@@ -14,5 +15,9 @@
     "qrcode": "^1.5.4",
     "selfsigned": "^5.5.0",
     "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6"
   }
 }

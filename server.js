@@ -12,14 +12,33 @@ const os = require('os');
 const { WebSocketServer } = require('ws');
 const QRCode = require('qrcode');
 const selfsigned = require('selfsigned');
+const crypto = require('crypto');
+const { exec } = require('child_process');
+
+// 실행파일(.exe)로 실행 중인지: 이때는 화면 파일을 exe 안에서 읽고, 기록·인증서는 exe 옆 폴더에 저장
+let sea = null;
+try { sea = require('node:sea'); } catch { /* 구버전 Node */ }
+const IS_EXE = !!(sea && sea.isSea());
+const BASE_DIR = IS_EXE ? path.dirname(process.execPath) : __dirname;
 
 const HTTP_PORT = Number(process.env.HTTP_PORT || 3000);
 const HTTPS_PORT = Number(process.env.HTTPS_PORT || 3443);
 // 터널(ngrok, cloudflared 등)을 쓸 때 QR에 넣을 주소. 예: PUBLIC_URL=https://xxxx.trycloudflare.com
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const CERT_DIR = path.join(__dirname, 'cert');
-const DATA_FILE = path.join(__dirname, 'data.json');
+const CERT_DIR = path.join(BASE_DIR, 'cert');
+const DATA_FILE = path.join(BASE_DIR, 'data.json');
+const ASSETS = ['dashboard.html', 'walk.html'];
+
+function readPublic(file, cb) {
+  if (IS_EXE) {
+    if (!ASSETS.includes(file)) return cb(new Error('not found'));
+    try { return cb(null, Buffer.from(sea.getAsset(file))); } catch (e) { return cb(e); }
+  }
+  const full = path.normalize(path.join(PUBLIC_DIR, file));
+  if (!full.startsWith(PUBLIC_DIR)) return cb(new Error('forbidden'));
+  fs.readFile(full, cb);
+}
 
 // ---------------------------------------------------------------- 네트워크
 function lanAddresses() {
@@ -130,11 +149,9 @@ async function handler(req, res) {
   }
 
   const file = ROUTES[p] || p.replace(/^\/+/, '');
-  const full = path.normalize(path.join(PUBLIC_DIR, file));
-  if (!full.startsWith(PUBLIC_DIR)) { res.writeHead(403); res.end(); return; }
-  fs.readFile(full, (err, buf) => {
+  readPublic(file, (err, buf) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not found'); return; }
-    const ext = path.extname(full);
+    const ext = path.extname(file);
     if (ext === '.html') {
       // 페이지에 현재 버전을 심어 둠 → 서버의 페이지가 바뀌면 휴대폰이 스스로 새로고침
       buf = Buffer.from(buf.toString('utf8').replaceAll('__APP_VERSION__', appVersion()));
@@ -144,10 +161,34 @@ async function handler(req, res) {
   });
 }
 
-// 휴대폰 페이지(walk.html)의 수정 시각을 버전으로 사용
+// 휴대폰 페이지(walk.html)의 버전: 개발 중에는 수정 시각, exe에서는 내용 해시
+let exeVersion = null;
 function appVersion() {
+  if (IS_EXE) {
+    if (!exeVersion) exeVersion = crypto.createHash('sha1').update(Buffer.from(sea.getAsset('walk.html'))).digest('hex').slice(0, 12);
+    return exeVersion;
+  }
   try { return String(Math.floor(fs.statSync(path.join(PUBLIC_DIR, 'walk.html')).mtimeMs)); } catch { return '0'; }
 }
+
+function openBrowser(url) {
+  if (process.platform === 'win32') exec(`start "" "${url}"`);
+  else if (process.platform === 'darwin') exec(`open "${url}"`);
+  else exec(`xdg-open "${url}"`);
+}
+
+// exe로 실행했을 때 오류가 나도 창이 바로 닫히지 않게 함 (메시지를 읽을 수 있도록)
+let fatalShown = false;
+function fatal(lines) {
+  if (fatalShown) return;
+  fatalShown = true;
+  for (const l of lines) console.error(l);
+  if (!IS_EXE) process.exit(1);
+  console.error('\n  Enter 키를 누르면 창이 닫힙니다.');
+  process.stdin.resume();
+  process.stdin.once('data', () => process.exit(1));
+}
+if (IS_EXE) process.on('uncaughtException', e => fatal(['\n  ❌ 오류가 발생했습니다:', '  ' + ((e && e.stack) || e)]));
 
 function isLocal(req) {
   const a = req.socket.remoteAddress || '';
@@ -333,9 +374,12 @@ function attachWs(server) {
   for (const [srv, port] of [[httpsServer, HTTPS_PORT], [httpServer, HTTP_PORT]]) {
     srv.on('error', err => {
       if (err.code === 'EADDRINUSE') {
-        console.error(`\n  ❌ ${port}번 포트를 이미 사용 중입니다. 만보기 서버가 이미 켜져 있는지 확인하세요.`);
-        console.error('     (이미 켜져 있다면 http://localhost:' + HTTP_PORT + ' 으로 바로 접속하면 됩니다)\n');
-        process.exit(1);
+        if (IS_EXE && !fatalShown) openBrowser(`http://localhost:${HTTP_PORT}`); // 이미 켜진 서버의 대시보드를 열어 줌
+        fatal([
+          `\n  ❌ ${port}번 포트를 이미 사용 중입니다. 만보기 서버가 이미 켜져 있는지 확인하세요.`,
+          '     (이미 켜져 있다면 http://localhost:' + HTTP_PORT + ' 으로 바로 접속하면 됩니다)\n',
+        ]);
+        return;
       }
       throw err;
     });
@@ -344,6 +388,10 @@ function attachWs(server) {
   httpsServer.listen(HTTPS_PORT, '0.0.0.0');
   httpServer.listen(HTTP_PORT, '0.0.0.0', () => {
     console.log('\n  👟 스마트 만보기 서버가 시작되었습니다.\n');
+    if (IS_EXE) {
+      console.log('  ※ 이 창을 닫으면 서버가 꺼집니다. 수업 중에는 창을 열어 두세요.\n');
+      if (!process.env.NO_BROWSER) openBrowser(`http://localhost:${HTTP_PORT}`);
+    }
     console.log(`  대시보드 (이 PC에서 열기) : http://localhost:${HTTP_PORT}`);
     console.log(`  휴대폰 접속 주소 (QR)     : ${JOIN_URL}`);
     if (LAN.length > 1) {
