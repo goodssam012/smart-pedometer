@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0f172a">
+<title>스마트 만보기</title>
+<style>
+  :root {
+    --bg: #0f172a; --card: #1e293b; --line: #334155; --text: #f1f5f9; --muted: #94a3b8;
+    --accent: #22c55e; --accent2: #38bdf8; --warn: #f59e0b; --bad: #ef4444;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; }
+  body { padding: env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 16px); }
+  .wrap { max-width: 460px; margin: 0 auto; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 6px; }
+  header h1 { font-size: 18px; margin: 0; }
+  .conn { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+  .dot.on { background: var(--accent); }
+  .card { background: var(--card); border-radius: 18px; padding: 18px; margin-top: 14px; }
+  .hidden { display: none !important; }
+
+  /* 가입 화면 */
+  #join h2 { margin: 6px 0 4px; font-size: 22px; }
+  #join p { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0 0 16px; }
+  input[type=text] { width: 100%; font-size: 18px; padding: 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: #0b1222; color: var(--text); outline: none; }
+  input[type=text]:focus { border-color: var(--accent2); }
+  #sidInput { font-size: 22px; letter-spacing: 3px; font-variant-numeric: tabular-nums; }
+  .sidHint { font-size: 13px; color: var(--muted); margin: 6px 2px 12px; min-height: 18px; }
+  .sidHint.ok { color: var(--accent); font-weight: 700; }
+  .sidHint.bad { color: var(--warn); }
+  button { font: inherit; border: 0; border-radius: 14px; padding: 16px; font-size: 17px; font-weight: 700; cursor: pointer; width: 100%; }
+  .primary { background: var(--accent); color: #052e16; }
+  .secondary { background: var(--line); color: var(--text); }
+  .danger { background: transparent; color: var(--muted); font-weight: 500; font-size: 14px; padding: 10px; }
+  .row { display: flex; gap: 10px; margin-top: 12px; }
+  .msg { margin-top: 12px; font-size: 14px; color: var(--warn); line-height: 1.5; }
+
+  /* 메인 */
+  .ringbox { position: relative; width: 250px; height: 250px; margin: 6px auto 0; }
+  .ringbox svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ringbox .center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #steps { font-size: 56px; font-weight: 800; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+  .sub { color: var(--muted); font-size: 14px; }
+  #name { font-weight: 700; color: var(--accent2); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 16px; }
+  .stat { background: #0b1222; border-radius: 14px; padding: 12px 6px; text-align: center; }
+  .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  #state { text-align: center; margin-top: 10px; font-size: 14px; color: var(--muted); min-height: 20px; }
+  #state.walking { color: var(--accent); }
+  canvas { width: 100%; height: 70px; display: block; background: #0b1222; border-radius: 12px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  label { display: block; font-size: 14px; color: var(--muted); margin: 14px 0 6px; }
+  input[type=range] { width: 100%; }
+  /* 목표 달성 축하 */
+  #fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 22; background: transparent; border-radius: 0; }
+  #celebrate { position: fixed; inset: 0; z-index: 21; display: none; align-items: center; justify-content: center; padding: 24px;
+    background: rgba(2, 6, 23, .55); }
+  #celebrate.show { display: flex; }
+  #celebrate .box { background: linear-gradient(160deg, #1e293b, #0f172a); border: 2px solid var(--accent); border-radius: 24px;
+    padding: 28px 22px 20px; text-align: center; max-width: 360px; width: 100%; animation: pop .5s cubic-bezier(.2, 1.6, .4, 1); }
+  #celebrate .emoji { font-size: 64px; line-height: 1; }
+  #celebrate h2 { margin: 12px 0 6px; font-size: 26px; color: var(--accent); }
+  #celebrate p { margin: 0 0 18px; color: var(--text); font-size: 16px; line-height: 1.6; }
+  #celebrate .big { font-size: 34px; font-weight: 800; color: #fbbf24; display: block; margin: 4px 0; }
+  @keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  .bump { animation: bump .18s ease-out; }
+  @keyframes bump { 50% { transform: scale(1.06); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>👟 스마트 만보기</h1>
+    <div class="conn"><span class="dot" id="dot"></span><span id="connText">연결 중…</span></div>
+  </header>
+
+  <!-- 1) 이름 입력 -->
+  <section id="join" class="card hidden">
+    <h2>함께 걸어요!</h2>
+    <p>학번과 이름을 입력하고 시작을 누르면 휴대폰 센서로 걸음을 세고, 대시보드에 실시간으로 표시돼요.</p>
+    <input type="text" id="sidInput" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="학번 (예: 30215)" autocomplete="off">
+    <div class="sidHint" id="sidHint">첫 자리 = 학년, 끝 두 자리 = 번호, 가운데 = 반</div>
+    <input type="text" id="nameInput" maxlength="20" placeholder="이름 (예: 김민준)" autocomplete="off">
+    <div class="row"><button class="primary" id="joinBtn">시작하기</button></div>
+    <div class="msg" id="joinMsg"></div>
+  </section>
+
+  <!-- 2) 만보기 -->
+  <section id="main" class="hidden">
+    <div class="card">
+      <div class="ringbox">
+        <svg viewBox="0 0 120 120">
+          <circle cx="60" cy="60" r="52" fill="none" stroke="#0b1222" stroke-width="10"/>
+          <circle id="ring" cx="60" cy="60" r="52" fill="none" stroke="url(#g)" stroke-width="10" stroke-linecap="round"
+                  stroke-dasharray="326.73" stroke-dashoffset="326.73" style="transition: stroke-dashoffset .4s"/>
+          <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#22c55e"/></linearGradient></defs>
+        </svg>
+        <div class="center">
+          <div class="sub"><span id="name"></span></div>
+          <div id="steps">0</div>
+          <div class="sub">목표 <span id="goal">10,000</span>걸음 · <span id="pct">0</span>%</div>
+        </div>
+      </div>
+      <div id="state">시작 버튼을 눌러 주세요</div>
+      <div class="stats">
+        <div class="stat"><b id="dist">0.00</b><span>거리 (km)</span></div>
+        <div class="stat"><b id="kcal">0</b><span>칼로리 (kcal)</span></div>
+        <div class="stat"><b id="cad">0</b><span>분당 걸음</span></div>
+      </div>
+      <div class="row">
+        <button class="primary" id="toggleBtn">▶ 걸음 측정 시작</button>
+      </div>
+      <div class="msg" id="sensorMsg"></div>
+    </div>
+
+    <div class="card">
+      <details>
+        <summary>센서 그래프 · 설정</summary>
+        <label>가속도 센서 실시간 파형 (초록선 = 걸음 인식 기준)</label>
+        <canvas id="wave" width="600" height="140"></canvas>
+        <label>민감도: <b id="sensVal"></b> <small>(왼쪽 = 예민, 오른쪽 = 둔감)</small></label>
+        <input type="range" id="sens" min="0.6" max="3.0" step="0.1">
+        <label>보폭: <b id="strideVal"></b> cm</label>
+        <input type="range" id="stride" min="40" max="100" step="1">
+        <div class="row">
+          <button class="secondary" id="renameBtn">학번·이름 바꾸기</button>
+          <button class="secondary hidden" id="demoBtn">+10 (테스트)</button>
+        </div>
+        <p class="sub" style="line-height:1.5;margin-top:14px">
+          ※ 화면이 꺼지거나 다른 앱으로 전환하면 브라우저가 센서를 멈춥니다. 측정하는 동안 이 화면을 켜 둔 채 휴대폰을 손에 들거나 주머니에 넣고 걸어 주세요.
+        </p>
+      </details>
+    </div>
+  </section>
+</div>
+
+<canvas id="fx"></canvas>
+<div id="celebrate">
+  <div class="box">
+    <div class="emoji">🎉🏆🎉</div>
+    <h2>목표 달성!</h2>
+    <p><b id="cName"></b>님, 정말 대단해요!<span class="big" id="cGoal"></span>걸음을 모두 걸었어요.<br>꾸준히 걷는 당신을 응원합니다 👏</p>
+    <button class="primary" id="cClose">고마워요! 계속 걷기</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const LS = {
+    get: (k, d) => { try { const v = localStorage.getItem('pedo.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set: (k, v) => { try { localStorage.setItem('pedo.' + k, JSON.stringify(v)); } catch {} },
+  };
+  const fmt = n => n.toLocaleString('ko-KR');
+
+  // ------------------------------------------------ 버전 확인: 서버의 페이지가 바뀌었으면 새로고침
+  const APP_VERSION = '__APP_VERSION__';
+  function reloadIfOutdated(serverVersion) {
+    if (!serverVersion || APP_VERSION.startsWith('__') || serverVersion === APP_VERSION) return false;
+    location.reload();
+    return true;
+  }
+  function checkVersion() {
+    fetch('/api/version', { cache: 'no-store' }).then(r => r.json()).then(v => reloadIfOutdated(v.version)).catch(() => {});
+  }
+  // QR을 다시 찍어 이미 열린 탭으로 돌아오거나, 뒤로가기 캐시에서 복원될 때도 확인
+  window.addEventListener('pageshow', e => { if (e.persisted) checkVersion(); });
+
+  // ------------------------------------------------ 로컬 상태
+  let id = LS.get('id', null);
+  if (!id) {
+    id = (crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)));
+    LS.set('id', id);
+  }
+  let name = LS.get('name', '');
+  let sid = LS.get('sid', '');
+
+  // 학번 해석: 첫 자리 = 학년, 끝 두 자리 = 번호, 가운데(1~2자리) = 반  예) 30215 → 3학년 2반 15번
+  function parseSid(v) {
+    v = String(v || '').trim();
+    if (!/^[1-9]\d{3,4}$/.test(v)) return null;
+    const grade = +v[0], cls = +v.slice(1, -2), num = +v.slice(-2);
+    if (cls < 1 || num < 1) return null;
+    return { grade, cls, num, label: `${grade}학년 ${cls}반 ${num}번` };
+  }
+  let steps = LS.get('steps', 0);
+  let epoch = LS.get('epoch', 0);
+  let goal = LS.get('goal', 10000);
+  let sens = LS.get('sens', 1.2);
+  let stride = LS.get('stride', 70);
+  let running = false;
+  const demo = new URLSearchParams(location.search).has('demo');
+
+  // ------------------------------------------------ 서버 연결
+  let ws = null, retry = 0, lastSent = -1;
+  function connect() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.onopen = () => {
+      retry = 0; setConn(true);
+      if (name && sid) sendJoin();
+    };
+    ws.onmessage = e => {
+      const m = JSON.parse(e.data);
+      if (m.type === 'welcome' && reloadIfOutdated(m.version)) return;
+      if (m.type === 'needSid') { stop(); showJoin(); $('joinMsg').textContent = '학번을 입력해 주세요. 기존 걸음 수는 그대로 유지돼요.'; return; }
+      if (m.type === 'welcome') {
+        if (m.epoch !== epoch) { steps = 0; epoch = m.epoch; } // 대시보드에서 초기화됨
+        steps = Math.max(steps, m.steps || 0);
+        goal = m.goal || goal;
+        save(); render(); lastSent = -1; pushSteps(); checkGoal();
+      } else if (m.type === 'reset') {
+        epoch = m.epoch; steps = 0; detector.reset(); save(); render(true);
+        if (name && sid) sendJoin(); // 참가자 전체 삭제 후에도 다시 목록에 나타나도록
+        flash('선생님(관리자)이 기록을 초기화했어요.');
+      } else if (m.type === 'goal') {
+        goal = m.goal; save(); render(); checkGoal();
+      } else if (m.type === 'removed') {
+        flash('대시보드에서 제외되었어요. 이름을 다시 입력하면 다시 참여할 수 있어요.');
+        name = ''; LS.set('name', ''); stop(); showJoin();
+      }
+    };
+    ws.onclose = () => {
+      setConn(false);
+      setTimeout(connect, Math.min(10000, 1000 * 2 ** retry++));
+    };
+    ws.onerror = () => ws.close();
+  }
+  function wsSend(o) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; } return false; }
+  function sendJoin() { wsSend({ type: 'join', id, sid, name, steps, epoch }); }
+  function pushSteps() {
+    if (steps === lastSent) return;
+    if (wsSend({ type: 'steps', steps, cadence: detector.cadence(), epoch })) lastSent = steps;
+  }
+  setInterval(() => { pushSteps(); }, 1000);
+  setInterval(() => { lastSent = -1; }, 10000); // 걸음 속도 갱신용 주기 전송
+
+  function setConn(on) {
+    $('dot').classList.toggle('on', on);
+    $('connText').textContent = on ? '대시보드 연결됨' : '연결 끊김 · 재연결 중';
+  }
+
+  // ------------------------------------------------ 걸음 감지 알고리즘
+  // 1) 가속도 크기 |a| 계산 → 2) 중력 성분(저주파) 제거 → 3) 부드럽게(저역 통과)
+  // 4) 기준선(민감도)을 위로 넘으면 한 걸음 후보, 히스테리시스로 중복 방지
+  // 5) 걸음 간격 0.25~2초만 인정, 연속 4걸음 이상 이어질 때 확정(흔들기·오작동 방지)
+  const detector = (() => {
+    let gravity = null, smooth = 0, above = false, lastStep = 0;
+    let pending = 0, pendingStart = 0, walking = false;
+    const times = [];
+    const CONFIRM = 4, MIN_GAP = 250, MAX_GAP = 2000;
+    const wave = [];
+
+    function feed(mag, t) {
+      if (gravity === null) gravity = mag;
+      gravity += (mag - gravity) * 0.02;    // 중력(약 9.8) 추적
+      const lin = mag - gravity;
+      smooth += (lin - smooth) * 0.35;      // 노이즈 제거
+      wave.push(smooth); if (wave.length > 300) wave.shift();
+
+      // 오래 멈추면 걷기 상태 해제
+      if (t - lastStep > MAX_GAP) { if (pending && !walking) pending = 0; walking = false; }
+
+      if (!above && smooth > sens) {
+        above = true;
+        const gap = t - lastStep;
+        if (gap >= MIN_GAP) {
+          lastStep = t;
+          if (walking) {
+            commit(1, t);
+          } else {
+            pending += 1;
+            if (pending >= CONFIRM) { walking = true; commit(pending, t); pending = 0; }
+          }
+        }
+      } else if (above && smooth < sens * 0.3) {
+        above = false;
+      }
+      return walking;
+    }
+    function commit(n, t) {
+      for (let i = 0; i < n; i++) times.push(t);
+      while (times.length && t - times[0] > 10000) times.shift();
+      onSteps(n);
+    }
+    function cadence() {
+      const now = performance.now();
+      while (times.length && now - times[0] > 10000) times.shift();
+      if (times.length < 2 || now - times[times.length - 1] > 3000) return 0;
+      return Math.round(times.length * 6); // 최근 10초 × 6 = 분당
+    }
+    function reset() { pending = 0; walking = false; times.length = 0; }
+    return { feed, cadence, reset, wave, isWalking: () => walking };
+  })();
+
+  function onSteps(n) {
+    steps += n;
+    save(); render(true);
+    if (!checkGoal() && navigator.vibrate && steps % 1000 < n) navigator.vibrate(80);  // 1,000걸음마다 진동
+  }
+
+  // ------------------------------------------------ 목표 달성 축하
+  // 같은 회차(epoch)·같은 목표로는 한 번만 축하
+  function checkGoal() {
+    const key = `${epoch}:${goal}`;
+    if (steps < goal || LS.get('celebrated', '') === key) return false;
+    LS.set('celebrated', key);
+    celebrate();
+    return true;
+  }
+
+  function celebrate() {
+    // 1) 진동 (안드로이드 지원, 아이폰 사파리는 진동 API 미지원)
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 600]);
+    // 2) 폭죽
+    fireworks(6000);
+    // 3) 축하 메시지
+    $('cName').textContent = name || '참가자';
+    $('cGoal').textContent = fmt(goal);
+    setTimeout(() => $('celebrate').classList.add('show'), 700);
+  }
+  $('cClose').onclick = () => $('celebrate').classList.remove('show');
+
+  // 캔버스 폭죽: 로켓이 올라가다 터지며 불꽃 입자가 중력으로 떨어짐
+  const fx = $('fx'), fctx = fx.getContext('2d');
+  let fxEnd = 0, fxRunning = false;
+  const rockets = [], sparks = [];
+  const COLORS = ['#fbbf24', '#22c55e', '#38bdf8', '#f472b6', '#a78bfa', '#fb923c', '#f87171'];
+
+  function fireworks(ms) {
+    fxEnd = performance.now() + ms;
+    if (fxRunning) return;
+    fxRunning = true;
+    const dpr = window.devicePixelRatio || 1;
+    fx.width = innerWidth * dpr; fx.height = innerHeight * dpr;
+    fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    let last = performance.now(), nextLaunch = 0;
+    (function frame(now) {
+      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      const W = innerWidth, H = innerHeight;
+      if (now < fxEnd && now > nextLaunch) {
+        rockets.push({ x: W * (0.15 + Math.random() * 0.7), y: H, vx: (Math.random() - 0.5) * 60,
+          vy: -(H * 0.9 + Math.random() * H * 0.4), color: COLORS[Math.random() * COLORS.length | 0],
+          burstY: H * (0.15 + Math.random() * 0.3) });
+        nextLaunch = now + 250 + Math.random() * 350;
+      }
+      // 매 프레임 지우고, 꼬리는 속도 방향의 짧은 선으로 그림 (잔상이 화면에 남지 않음)
+      fctx.clearRect(0, 0, W, H);
+      fctx.globalCompositeOperation = 'lighter';
+      fctx.lineCap = 'round';
+
+      for (let i = rockets.length - 1; i >= 0; i--) {
+        const r = rockets[i];
+        r.vy += 500 * dt; r.x += r.vx * dt; r.y += r.vy * dt;
+        fctx.strokeStyle = r.color; fctx.lineWidth = 3;
+        fctx.beginPath(); fctx.moveTo(r.x - r.vx * 0.04, r.y - r.vy * 0.04); fctx.lineTo(r.x, r.y); fctx.stroke();
+        if (r.y <= r.burstY || r.vy >= 0) {
+          const n = 60 + Math.random() * 40, speed = 120 + Math.random() * 160;
+          for (let k = 0; k < n; k++) {
+            const a = Math.random() * Math.PI * 2, s = speed * (0.4 + Math.random() * 0.6);
+            sparks.push({ x: r.x, y: r.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1,
+              decay: 0.5 + Math.random() * 0.6, color: Math.random() < 0.8 ? r.color : '#ffffff' });
+          }
+          rockets.splice(i, 1);
+        }
+      }
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i];
+        s.vx *= 0.985; s.vy = s.vy * 0.985 + 160 * dt;
+        s.x += s.vx * dt; s.y += s.vy * dt; s.life -= s.decay * dt;
+        if (s.life <= 0) { sparks.splice(i, 1); continue; }
+        fctx.globalAlpha = Math.min(1, s.life * 1.5);
+        fctx.strokeStyle = s.color; fctx.lineWidth = 2.5;
+        fctx.beginPath(); fctx.moveTo(s.x - s.vx * 0.05, s.y - s.vy * 0.05); fctx.lineTo(s.x, s.y); fctx.stroke();
+      }
+      fctx.globalAlpha = 1;
+      fctx.globalCompositeOperation = 'source-over';
+
+      if (now < fxEnd || rockets.length || sparks.length) requestAnimationFrame(frame);
+      else { fctx.clearRect(0, 0, W, H); fxRunning = false; }
+    })(last);
+  }
+
+  // ------------------------------------------------ 센서
+  let gotEvent = false;
+  function onMotion(e) {
+    const a = e.accelerationIncludingGravity;
+    if (!a || a.x === null) return;
+    gotEvent = true;
+    const mag = Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+    const walking = detector.feed(mag, performance.now());
+    const st = $('state');
+    st.textContent = walking ? '🚶 걷는 중…' : '측정 중 · 걷기 시작하면 4걸음 후부터 세어져요';
+    st.classList.toggle('walking', walking);
+  }
+
+  async function start() {
+    $('sensorMsg').textContent = '';
+    if (!window.isSecureContext) {
+      $('sensorMsg').textContent = '센서는 보안 연결(https)에서만 동작해요. QR코드의 https 주소로 접속해 주세요.';
+      return;
+    }
+    if (typeof DeviceMotionEvent === 'undefined') {
+      $('sensorMsg').textContent = '이 기기/브라우저는 동작 센서를 지원하지 않아요.';
+      return;
+    }
+    // iOS 13+ 는 사용자 허락 필요
+    if (typeof DeviceMotionEvent.requestPermission === 'function') {
+      try {
+        const r = await DeviceMotionEvent.requestPermission();
+        if (r !== 'granted') { $('sensorMsg').textContent = '동작 센서 권한이 거부되었어요. Safari 설정에서 "동작 및 방향 접근"을 허용해 주세요.'; return; }
+      } catch (err) { $('sensorMsg').textContent = '센서 권한 요청 실패: ' + err.message; return; }
+    }
+    window.addEventListener('devicemotion', onMotion);
+    running = true;
+    $('toggleBtn').textContent = '⏸ 일시정지';
+    $('toggleBtn').className = 'secondary';
+    $('state').textContent = '측정 중 · 걸어 보세요';
+    requestWakeLock();
+    gotEvent = false;
+    setTimeout(() => {
+      if (running && !gotEvent) $('sensorMsg').textContent = '센서 데이터가 들어오지 않아요. 휴대폰에서 접속했는지, 브라우저의 동작 센서 권한이 켜져 있는지 확인해 주세요.';
+    }, 2500);
+  }
+  function stop() {
+    window.removeEventListener('devicemotion', onMotion);
+    running = false;
+    detector.reset();
+    $('toggleBtn').textContent = '▶ 걸음 측정 시작';
+    $('toggleBtn').className = 'primary';
+    $('state').textContent = '일시정지됨';
+    $('state').classList.remove('walking');
+    releaseWakeLock();
+  }
+
+  // 화면 꺼짐 방지
+  let wakeLock = null;
+  async function requestWakeLock() {
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+  }
+  function releaseWakeLock() { try { wakeLock && wakeLock.release(); } catch {} wakeLock = null; }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { checkVersion(); if (running) requestWakeLock(); lastSent = -1; pushSteps(); }
+  });
+
+  // ------------------------------------------------ 화면
+  function save() { LS.set('steps', steps); LS.set('epoch', epoch); LS.set('goal', goal); }
+  function render(bump) {
+    $('steps').textContent = fmt(steps);
+    $('goal').textContent = fmt(goal);
+    const pct = Math.min(100, steps / goal * 100);
+    $('pct').textContent = Math.floor(pct);
+    $('ring').style.strokeDashoffset = 326.73 * (1 - pct / 100);
+    $('dist').textContent = (steps * stride / 100000).toFixed(2);
+    $('kcal').textContent = fmt(Math.round(steps * 0.04));
+    $('cad').textContent = detector.cadence();
+    const ps = parseSid(sid);
+    $('name').textContent = (ps ? ps.label + ' ' : '') + name;
+    if (bump) { const s = $('steps'); s.classList.remove('bump'); void s.offsetWidth; s.classList.add('bump'); }
+  }
+  setInterval(() => { $('cad').textContent = detector.cadence(); }, 1000);
+
+  let flashTimer;
+  function flash(t) { $('sensorMsg').textContent = t; clearTimeout(flashTimer); flashTimer = setTimeout(() => $('sensorMsg').textContent = '', 6000); }
+
+  function showJoin() {
+    $('join').classList.remove('hidden'); $('main').classList.add('hidden');
+    $('sidInput').value = sid; $('nameInput').value = name; updateSidHint();
+    (sid ? $('nameInput') : $('sidInput')).focus();
+  }
+  function showMain() {
+    $('join').classList.add('hidden'); $('main').classList.remove('hidden');
+    render();
+  }
+
+  // 파형 그리기
+  const cv = $('wave'), cx = cv.getContext('2d');
+  function draw() {
+    requestAnimationFrame(draw);
+    if (!cv.offsetParent) return;
+    const W = cv.width, H = cv.height, w = detector.wave, scale = H / 2 / 6;
+    cx.clearRect(0, 0, W, H);
+    cx.strokeStyle = '#22c55e'; cx.setLineDash([6, 6]); cx.beginPath();
+    cx.moveTo(0, H / 2 - sens * scale); cx.lineTo(W, H / 2 - sens * scale); cx.stroke(); cx.setLineDash([]);
+    cx.strokeStyle = '#38bdf8'; cx.lineWidth = 2; cx.beginPath();
+    for (let i = 0; i < w.length; i++) {
+      const x = i / 300 * W, y = H / 2 - Math.max(-6, Math.min(6, w[i])) * scale;
+      i ? cx.lineTo(x, y) : cx.moveTo(x, y);
+    }
+    cx.stroke();
+  }
+  draw();
+
+  // ------------------------------------------------ 이벤트
+  $('joinBtn').onclick = () => {
+    const s = $('sidInput').value.trim();
+    if (!parseSid(s)) { $('joinMsg').textContent = '학번을 정확히 입력해 주세요. (4~5자리 숫자, 예: 30215)'; $('sidInput').focus(); return; }
+    const n = $('nameInput').value.trim();
+    if (!n) { $('joinMsg').textContent = '이름을 입력해 주세요.'; $('nameInput').focus(); return; }
+    $('joinMsg').textContent = '';
+    sid = s; LS.set('sid', sid);
+    name = n.slice(0, 20); LS.set('name', name);
+    sendJoin(); showMain();
+  };
+  $('nameInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('joinBtn').click(); });
+  function updateSidHint() {
+    const v = $('sidInput').value.trim(), ps = parseSid(v), h = $('sidHint');
+    h.className = 'sidHint' + (ps ? ' ok' : v.length >= 4 ? ' bad' : '');
+    h.textContent = ps ? `✔ ${ps.label}` : v.length >= 4 ? '학번 형식을 확인해 주세요 (예: 30215 = 3학년 2반 15번)' : '첫 자리 = 학년, 끝 두 자리 = 번호, 가운데 = 반';
+  }
+  $('sidInput').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 5); updateSidHint(); });
+  $('sidInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('nameInput').focus(); });
+  $('toggleBtn').onclick = () => running ? stop() : start();
+  $('renameBtn').onclick = () => { stop(); showJoin(); };
+
+  $('sens').value = sens; $('sensVal').textContent = sens.toFixed(1);
+  $('sens').oninput = e => { sens = Number(e.target.value); $('sensVal').textContent = sens.toFixed(1); LS.set('sens', sens); };
+  $('stride').value = stride; $('strideVal').textContent = stride;
+  $('stride').oninput = e => { stride = Number(e.target.value); $('strideVal').textContent = stride; LS.set('stride', stride); render(); };
+
+  if (demo) {
+    $('demoBtn').classList.remove('hidden');
+    $('demoBtn').onclick = () => onSteps(10);
+  }
+
+  connect();
+  name && sid ? showMain() : showJoin();
+})();
+</script>
+</body>
+</html>

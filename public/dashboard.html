@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>스마트 만보기 · 실시간 대시보드</title>
+<style>
+  :root {
+    --bg: #0b1120; --card: #131c2e; --line: #23304a; --text: #f1f5f9; --muted: #8b9bb4;
+    --accent: #22c55e; --accent2: #38bdf8; --gold: #fbbf24; --silver: #cbd5e1; --bronze: #d97706; --bad: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; }
+  body { padding: 24px; overflow-x: hidden; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 28px; letter-spacing: -0.5px; }
+  .live { font-size: 13px; color: var(--muted); display: inline-flex; gap: 8px; align-items: center; }
+  .live .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
+  .live .dot.on { background: var(--accent); box-shadow: 0 0 0 0 rgba(34,197,94,.6); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 70% { box-shadow: 0 0 0 10px rgba(34,197,94,0); } 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); } }
+
+  .layout { display: grid; grid-template-columns: 320px 1fr; gap: 20px; margin-top: 20px; align-items: start; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px; }
+  .card h2 { margin: 0 0 14px; font-size: 15px; color: var(--muted); font-weight: 600; }
+
+  .qr { background: #fff; border-radius: 14px; padding: 12px; cursor: zoom-in; }
+  .qr svg { display: block; width: 100%; height: auto; }
+  .url { margin-top: 12px; font-size: 13px; color: var(--accent2); word-break: break-all; text-align: center; }
+  .hint { margin-top: 10px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
+  .kpi.goal b { color: var(--gold); }
+  /* 목표 달성 마크 */
+  .ach { display: none; flex: none; font-size: 12px; font-weight: 800; color: #422006; background: var(--gold);
+    border-radius: 999px; padding: 2px 8px 2px 6px; white-space: nowrap; }
+  .rowp.done .ach { display: inline-block; animation: achIn .5s cubic-bezier(.2,1.6,.4,1); }
+  .rowp.done { background: linear-gradient(90deg, rgba(251,191,36,.10), transparent 60%); }
+  @keyframes achIn { from { transform: scale(0); } to { transform: scale(1); } }
+  @media (max-width: 700px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; }
+  .kpi span { font-size: 13px; color: var(--muted); }
+  .kpi b { display: block; font-size: 32px; margin-top: 4px; font-variant-numeric: tabular-nums; letter-spacing: -0.5px; }
+  .kpi small { font-size: 14px; color: var(--muted); font-weight: 500; }
+
+  .board { margin-top: 20px; }
+  .board-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .board-head h2 { margin: 0; }
+  .sortbtns button { background: transparent; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .sortbtns button.on { color: var(--text); border-color: var(--accent2); }
+  .rows { position: relative; transition: height .3s; }
+  .rowp { position: absolute; left: 0; top: 0; width: 100%; height: 56px;
+    display: grid; grid-template-columns: 44px minmax(130px, 260px) 1fr 110px 80px 30px; align-items: center; gap: 12px;
+    padding: 0 6px; border-bottom: 1px solid var(--line); transition: transform .6s cubic-bezier(.2,.8,.2,1); }
+  .rank { font-size: 18px; font-weight: 800; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .rank.r1 { color: var(--gold); } .rank.r2 { color: var(--silver); } .rank.r3 { color: var(--bronze); }
+  .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .who .nm { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .on-dot { width: 8px; height: 8px; border-radius: 50%; background: #475569; flex: none; }
+  .on-dot.on { background: var(--accent); }
+  .bar { height: 14px; background: #0b1222; border-radius: 999px; overflow: hidden; position: relative; }
+  .bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent2), var(--accent)); transition: width .5s ease; }
+  .bar.done i { background: linear-gradient(90deg, var(--accent), var(--gold)); }
+  .num { text-align: right; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .num.flash { color: var(--accent); }
+  .cad { text-align: right; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .cad.walking { color: var(--accent); }
+  /* 2단 보기: 한 칸이 좁아지므로 열 폭과 글자를 줄임 */
+  .rows.multi .rowp { grid-template-columns: 36px minmax(90px, 170px) 1fr 70px 68px 22px; gap: 8px; }
+  .ach em { font-style: normal; }
+  .rows.multi .ach { padding: 2px 5px; }
+  .rows.multi .ach em { display: none; }
+  .rows.multi .num { font-size: 18px; }
+  .rows.multi .rank { font-size: 16px; }
+  .rows.multi .cad { font-size: 12px; }
+  .board-head { flex-wrap: wrap; gap: 8px; }
+  .tools { display: flex; gap: 14px; flex-wrap: wrap; }
+  .del { background: transparent; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; visibility: hidden; }
+  .admin .del { visibility: visible; }
+  .del:hover { color: var(--bad); }
+  .empty { text-align: center; padding: 50px 0; color: var(--muted); line-height: 1.8; }
+
+  .admin-panel { margin-top: 16px; display: none; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .admin .admin-panel { display: flex; }
+  .admin-panel button, .admin-panel input { font: inherit; font-size: 14px; border-radius: 10px; padding: 8px 12px; border: 1px solid var(--line); background: #0b1222; color: var(--text); }
+  .admin-panel button { cursor: pointer; }
+  .admin-panel button.warn { border-color: #7f1d1d; color: #fca5a5; }
+  .admin-panel input { width: 110px; }
+
+  /* 목표 달성 알림 */
+  #toasts { position: fixed; right: 24px; bottom: 24px; display: flex; flex-direction: column; gap: 10px; z-index: 11; }
+  .toast { background: linear-gradient(135deg, #14532d, #166534); border: 1px solid var(--accent); color: #fff; border-radius: 16px;
+    padding: 14px 20px; font-size: 18px; font-weight: 700; box-shadow: 0 10px 30px rgba(0,0,0,.4);
+    animation: toastIn .5s cubic-bezier(.2,1.4,.4,1), toastOut .5s ease-in 7.5s forwards; }
+  .toast small { display: block; font-size: 13px; font-weight: 500; color: #bbf7d0; margin-top: 2px; }
+  @keyframes toastIn { from { transform: translateX(120%); } to { transform: none; } }
+  @keyframes toastOut { to { transform: translateX(120%); opacity: 0; } }
+
+  /* 반별 집계 */
+  aside { display: flex; flex-direction: column; gap: 20px; }
+  .cls-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .cls-head h2 { margin: 0; }
+  .cls-row { display: grid; grid-template-columns: 26px 1fr auto; gap: 4px 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .cls-row:last-child { border-bottom: 0; }
+  .cls-rank { font-weight: 800; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+  .cls-rank.r1 { color: var(--gold); } .cls-rank.r2 { color: var(--silver); } .cls-rank.r3 { color: var(--bronze); }
+  .cls-name { font-weight: 700; }
+  .cls-name small { color: var(--muted); font-weight: 500; font-size: 12px; margin-left: 4px; }
+  .cls-val { font-weight: 800; font-size: 17px; text-align: right; font-variant-numeric: tabular-nums; }
+  .cls-bar { grid-column: 2 / 4; height: 8px; background: #0b1222; border-radius: 999px; overflow: hidden; }
+  .cls-bar i { display: block; height: 100%; background: linear-gradient(90deg, #a78bfa, var(--accent2)); border-radius: 999px; transition: width .5s ease; }
+  .cls-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 14px 0; }
+  .sidtag { flex: none; font-size: 12px; color: var(--muted); background: #0b1222; border: 1px solid var(--line); border-radius: 6px;
+    padding: 1px 6px; font-variant-numeric: tabular-nums; }
+  .rows.multi .sidtag { display: none; }
+
+  /* QR 크게 보기 */
+  #qrBig { position: fixed; inset: 0; background: rgba(2,6,23,.92); display: none; align-items: center; justify-content: center; flex-direction: column; gap: 18px; z-index: 10; cursor: zoom-out; }
+  #qrBig.show { display: flex; }
+  #qrBig .qr { width: min(72vh, 86vw); cursor: zoom-out; }
+  #qrBig p { font-size: 26px; margin: 0; font-weight: 700; }
+  #qrBig .url { font-size: 18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>👟 우리 반 만보기 챌린지</h1>
+  <div class="live"><span class="dot" id="dot"></span><span id="liveText">연결 중…</span></div>
+</header>
+
+<div class="layout">
+  <aside>
+   <div class="card">
+    <h2>📱 QR코드를 찍고 참여하세요</h2>
+    <div class="qr" id="qr" title="클릭하면 크게 보기"></div>
+    <div class="url" id="url"></div>
+    <div class="hint">
+      ① 휴대폰 카메라로 QR 스캔 (PC와 같은 와이파이)<br>
+      ② "안전하지 않음" 경고가 뜨면 <b>고급 → 계속 진행</b><br>
+      ③ 학번·이름 입력 → <b>걸음 측정 시작</b><br>
+      ④ 화면을 켠 채로 걸으면 여기에 실시간 반영!
+    </div>
+   </div>
+   <div class="card">
+    <div class="cls-head">
+      <h2>🏫 반별 순위</h2>
+      <div class="sortbtns">
+        <button data-csort="total" class="on">합계</button>
+        <button data-csort="avg">평균</button>
+      </div>
+    </div>
+    <div id="classes"><div class="cls-empty">학번을 입력한 참가자가 생기면 반별로 집계돼요</div></div>
+   </div>
+  </aside>
+
+  <main>
+    <div class="kpis">
+      <div class="kpi"><span>참가자</span><b id="kPeople">0<small>명</small></b></div>
+      <div class="kpi"><span>지금 걷는 중</span><b id="kWalking">0<small>명</small></b></div>
+      <div class="kpi goal"><span>🏆 목표 달성</span><b id="kDone">0<small>명</small></b></div>
+      <div class="kpi"><span>전체 걸음 합계</span><b id="kTotal">0</b></div>
+      <div class="kpi"><span>평균 걸음</span><b id="kAvg">0</b></div>
+    </div>
+
+    <section class="card board" id="boardCard">
+      <div class="board-head">
+        <h2>🏆 실시간 순위 · 목표 <span id="goalText">10,000</span>걸음</h2>
+        <div class="tools">
+          <div class="sortbtns">
+            <button data-cols="auto">자동</button>
+            <button data-cols="1">1단</button>
+            <button data-cols="2">2단</button>
+          </div>
+          <div class="sortbtns">
+            <button data-sort="steps" class="on">걸음순</button>
+            <button data-sort="sid">학번순</button>
+          </div>
+        </div>
+      </div>
+      <div class="rows" id="rows"></div>
+      <div class="admin-panel">
+        <span style="color:var(--muted);font-size:13px">관리자:</span>
+        <input type="number" id="goalInput" min="100" step="100">
+        <button id="goalBtn">목표 변경</button>
+        <span id="goalMsg" style="font-size:13px"></span>
+        <button id="resetBtn" class="warn">걸음 수 모두 0으로</button>
+        <button id="clearBtn" class="warn">참가자 전체 삭제</button>
+        <button id="csvBtn">CSV 저장</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toasts"></div>
+<div id="qrBig"><p>📱 QR코드를 찍고 함께 걸어요!</p><div class="qr" id="qr2"></div><div class="url" id="url2"></div></div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const fmt = n => n.toLocaleString('ko-KR');
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  let data = { participants: [], goal: 10000 };
+  let admin = false, sortBy = 'steps';
+  const prevSteps = new Map();
+  const rowEls = new Map();
+  const ROW_H = 56, COL_GAP = 24, AUTO_TWO_COL = 12; // 자동 모드: 12명 초과 시 2단
+  let colsMode = localStorage.getItem('dash.cols') || 'auto';
+
+  function columnCount(n) {
+    const w = $('rows').clientWidth;
+    if (colsMode === '1' || w < 560) return 1;           // 화면이 좁으면 항상 1단
+    if (colsMode === '2') return 2;
+    return n > AUTO_TWO_COL && w >= 760 ? 2 : 1;
+  }
+
+  // QR / 접속 주소
+  fetch('/api/info').then(r => r.json()).then(info => {
+    $('qr').innerHTML = info.qrSvg; $('qr2').innerHTML = info.qrSvg;
+    $('url').textContent = info.joinUrl; $('url2').textContent = info.joinUrl;
+  });
+  $('qr').onclick = () => $('qrBig').classList.add('show');
+  $('qrBig').onclick = () => $('qrBig').classList.remove('show');
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') $('qrBig').classList.remove('show'); });
+
+  // 실시간 연결
+  let ws, retry = 0;
+  function connect() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.onopen = () => { retry = 0; ws.send(JSON.stringify({ type: 'dashboard' })); setLive(true); };
+    ws.onmessage = e => {
+      const m = JSON.parse(e.data);
+      if (m.type === 'achieved') { toast(m.name, m.goal); return; }
+      if (m.type !== 'state') return;
+      if (typeof m.admin === 'boolean') { admin = m.admin; document.body.classList.toggle('admin', admin); }
+      data = m; render();
+    };
+    ws.onclose = () => { setLive(false); setTimeout(connect, Math.min(8000, 1000 * 2 ** retry++)); };
+    ws.onerror = () => ws.close();
+  }
+  function setLive(on) { $('dot').classList.toggle('on', on); $('liveText').textContent = on ? '실시간 연결됨' : '서버 연결 끊김 · 재연결 중'; }
+  function toast(who, goal) {
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.innerHTML = `🎉 ${esc(who)} 목표 달성! <small>${fmt(goal)}걸음을 모두 걸었어요</small>`;
+    $('toasts').appendChild(t);
+    setTimeout(() => t.remove(), 8200);
+  }
+  function cmd(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+
+  function render() {
+    const ps = data.participants.slice();
+    const goal = data.goal;
+    const total = ps.reduce((s, p) => s + p.steps, 0);
+    const walking = ps.filter(p => p.online && p.cadence > 0).length;
+    $('kPeople').innerHTML = `${ps.length}<small>명</small>`;
+    $('kWalking').innerHTML = `${walking}<small>명</small>`;
+    $('kDone').innerHTML = `${ps.filter(p => p.steps >= goal).length}<small>명</small>`;
+    $('kTotal').textContent = fmt(total);
+    $('kAvg').textContent = fmt(ps.length ? Math.round(total / ps.length) : 0);
+    $('goalText').textContent = fmt(goal);
+    renderClasses(ps, goal);
+    // 관리자가 입력 중인 값(goalDraft)은 실시간 갱신으로 덮어쓰지 않음
+    if (goalDraft !== null && goalPending !== null && goal === goalPending) {
+      goalDraft = goalPending = null; clearTimeout(goalTimer);
+      goalMsg(`✔ 목표를 ${fmt(goal)}걸음으로 변경했어요`, true);
+    }
+    if (goalDraft === null) $('goalInput').value = goal;
+
+    // 순위는 항상 걸음 수 기준
+    const ranked = ps.slice().sort((a, b) => b.steps - a.steps || a.joinedAt - b.joinedAt);
+    const rankOf = new Map(); ranked.forEach((p, i) => rankOf.set(p.id, i + 1));
+    const list = sortBy === 'sid' ? ps.sort((a, b) => (a.sid || '99999').localeCompare(b.sid || '99999') || a.name.localeCompare(b.name, 'ko')) : ranked;
+
+    const rowsEl = $('rows');
+    if (!list.length) {
+      rowEls.clear();
+      rowsEl.style.height = '';
+      rowsEl.innerHTML = '<div class="empty">아직 참가자가 없어요.<br>왼쪽 QR코드를 휴대폰으로 찍어 참여해 보세요! 📱</div>';
+      return;
+    }
+    rowsEl.querySelector('.empty')?.remove();
+
+    // 단 수 계산: 왼쪽 단에 1~K위, 오른쪽 단에 K+1위~ (세로로 먼저 채움)
+    const cols = columnCount(list.length);
+    const perCol = Math.ceil(list.length / cols);
+    const colW = (rowsEl.clientWidth - COL_GAP * (cols - 1)) / cols;
+    rowsEl.classList.toggle('multi', cols > 1);
+    const pos = i => {
+      const c = Math.floor(i / perCol), r = i % perCol;
+      return `translate(${c * (colW + COL_GAP)}px, ${r * ROW_H}px)`;
+    };
+
+    // 행 요소는 참가자별로 유지하고, 순서가 바뀌면 위치만 부드럽게 이동
+    const alive = new Set();
+    list.forEach((p, i) => {
+      alive.add(p.id);
+      let el = rowEls.get(p.id);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'rowp';
+        el.innerHTML = `<div class="rank"></div>
+          <div class="who"><span class="on-dot"></span><span class="ach" title="목표 달성">🏆<em> 달성</em></span><span class="sidtag"></span><span class="nm"></span></div>
+          <div class="bar"><i></i></div><div class="num"></div><div class="cad"></div>
+          <button class="del" title="참가자 삭제">✕</button>`;
+        el.querySelector('.del').dataset.del = p.id;
+        el.style.transition = 'none';
+        el.style.transform = pos(i);
+        el.style.width = colW + 'px';
+        rowsEl.appendChild(el);
+        el.getBoundingClientRect();
+        el.style.transition = '';
+        rowEls.set(p.id, el);
+      }
+      const r = rankOf.get(p.id);
+      const pct = Math.min(100, p.steps / goal * 100);
+      const isWalking = p.online && p.cadence > 0;
+      const q = s => el.querySelector(s);
+      q('.rank').className = `rank r${r}`;
+      q('.rank').textContent = r === 1 ? '🥇' : r === 2 ? '🥈' : r === 3 ? '🥉' : r;
+      q('.on-dot').className = `on-dot ${p.online ? 'on' : ''}`;
+      q('.on-dot').title = p.online ? '접속 중' : '접속 끊김';
+      q('.nm').textContent = p.name;
+      q('.nm').title = (p.sid ? `${p.grade}학년 ${p.cls}반 ${p.num}번 ` : '') + p.name;
+      q('.sidtag').textContent = p.sid || '학번없음';
+      q('.bar').className = `bar ${pct >= 100 ? 'done' : ''}`;
+      el.classList.toggle('done', p.steps >= goal);
+      q('.bar i').style.width = pct + '%';
+      const num = q('.num');
+      if (prevSteps.has(p.id) && prevSteps.get(p.id) !== p.steps) {
+        num.classList.add('flash');
+        clearTimeout(num._t); num._t = setTimeout(() => num.classList.remove('flash'), 600);
+      }
+      num.textContent = fmt(p.steps);
+      q('.cad').className = `cad ${isWalking ? 'walking' : ''}`;
+      q('.cad').textContent = isWalking ? `🚶 ${p.cadence}/분` : p.online ? '대기' : '오프라인';
+      el.style.width = colW + 'px';
+      el.style.transform = pos(i);
+    });
+    for (const [id, el] of rowEls) if (!alive.has(id)) { el.remove(); rowEls.delete(id); }
+    rowsEl.style.height = perCol * ROW_H + 'px';
+    prevSteps.clear(); ps.forEach(p => prevSteps.set(p.id, p.steps));
+  }
+
+  // 반별 집계: 학번의 학년·반으로 묶어 합계/평균/달성 인원 계산
+  let classSort = localStorage.getItem('dash.csort') || 'total';
+  function renderClasses(ps, goal) {
+    const groups = new Map();
+    for (const p of ps) {
+      const key = p.grade ? `${p.grade}-${p.cls}` : 'none';
+      if (!groups.has(key)) groups.set(key, { key, grade: p.grade || 99, cls: p.cls || 99,
+        label: p.grade ? `${p.grade}학년 ${p.cls}반` : '학번 없음', total: 0, n: 0, done: 0 });
+      const g = groups.get(key);
+      g.total += p.steps; g.n += 1; if (p.steps >= goal) g.done += 1;
+    }
+    const list = [...groups.values()].map(g => ({ ...g, avg: Math.round(g.total / g.n) }));
+    if (!list.length) { $('classes').innerHTML = '<div class="cls-empty">학번을 입력한 참가자가 생기면 반별로 집계돼요</div>'; return; }
+    const val = g => classSort === 'avg' ? g.avg : g.total;
+    list.sort((a, b) => (a.key === 'none') - (b.key === 'none') || val(b) - val(a) || a.grade - b.grade || a.cls - b.cls);
+    const max = Math.max(1, ...list.map(val));
+    let rank = 0;
+    $('classes').innerHTML = list.map(g => {
+      const r = g.key === 'none' ? '' : ++rank;
+      return `<div class="cls-row">
+        <div class="cls-rank r${r}">${r}</div>
+        <div class="cls-name">${esc(g.label)}<small>${g.n}명${g.done ? ` · 🏆${g.done}` : ''}</small></div>
+        <div class="cls-val">${fmt(val(g))}</div>
+        <div class="cls-bar"><i style="width:${val(g) / max * 100}%"></i></div>
+      </div>`;
+    }).join('');
+  }
+  const csortBtns = document.querySelectorAll('[data-csort]');
+  const markCsort = () => csortBtns.forEach(x => x.classList.toggle('on', x.dataset.csort === classSort));
+  csortBtns.forEach(b => b.onclick = () => { classSort = b.dataset.csort; localStorage.setItem('dash.csort', classSort); markCsort(); render(); });
+  markCsort();
+
+  // 정렬
+  document.querySelectorAll('[data-sort]').forEach(b => b.onclick = () => {
+    sortBy = b.dataset.sort;
+    document.querySelectorAll('[data-sort]').forEach(x => x.classList.toggle('on', x === b));
+    render();
+  });
+
+  // 1단/2단 보기
+  const colBtns = document.querySelectorAll('[data-cols]');
+  const markCols = () => colBtns.forEach(x => x.classList.toggle('on', x.dataset.cols === colsMode));
+  colBtns.forEach(b => b.onclick = () => {
+    colsMode = b.dataset.cols; localStorage.setItem('dash.cols', colsMode); markCols(); render();
+  });
+  markCols();
+  let resizeT;
+  window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(render, 100); });
+
+  // 관리자 기능 (서버 PC의 localhost 에서만 동작)
+  $('rows').addEventListener('click', e => {
+    const id = e.target.dataset && e.target.dataset.del;
+    if (!id) return;
+    const p = data.participants.find(x => x.id === id);
+    if (p && confirm(`"${p.name}" 참가자를 삭제할까요?`)) cmd({ type: 'remove', id });
+  });
+  // 목표 변경: 입력한 값을 따로 보관 → 서버가 반영한 것을 확인하면 완료 표시
+  let goalDraft = null, goalPending = null, goalTimer;
+  $('goalInput').addEventListener('input', e => { goalDraft = e.target.value; });
+  $('goalInput').addEventListener('keydown', e => { if (e.key === 'Enter') submitGoal(); });
+  $('goalBtn').onclick = submitGoal;
+  function submitGoal() {
+    const g = Math.round(Number(goalDraft ?? $('goalInput').value));
+    if (!(g >= 100 && g <= 1000000)) { goalMsg('100 ~ 1,000,000 사이의 숫자를 입력해 주세요', false); return; }
+    if (g === data.goal) { goalDraft = null; goalMsg(`이미 목표가 ${fmt(g)}걸음이에요`, true); return; }
+    goalDraft = String(g); goalPending = g;
+    cmd({ type: 'goal', goal: g });
+    clearTimeout(goalTimer);
+    goalTimer = setTimeout(() => {
+      if (goalPending === null) return;
+      goalDraft = goalPending = null;
+      goalMsg('변경하지 못했어요. 서버 연결을 확인해 주세요', false);
+      render();
+    }, 4000);
+  }
+  let goalMsgT;
+  function goalMsg(text, ok) {
+    const el = $('goalMsg');
+    el.textContent = text; el.style.color = ok ? 'var(--accent)' : 'var(--bad)';
+    clearTimeout(goalMsgT); goalMsgT = setTimeout(() => el.textContent = '', 4000);
+  }
+  $('resetBtn').onclick = () => { if (confirm('모든 참가자의 걸음 수를 0으로 초기화할까요?')) cmd({ type: 'reset' }); };
+  $('clearBtn').onclick = () => { if (confirm('참가자 목록을 전부 삭제할까요? 되돌릴 수 없어요.')) cmd({ type: 'clear' }); };
+  $('csvBtn').onclick = () => {
+    const rows = [['순위', '학번', '학년', '반', '번호', '이름', '걸음수', '목표달성률(%)', '마지막 갱신']];
+    data.participants.slice().sort((a, b) => b.steps - a.steps).forEach((p, i) =>
+      rows.push([i + 1, p.sid || '', p.grade || '', p.cls || '', p.num || '', p.name, p.steps, Math.round(p.steps / data.goal * 100), new Date(p.updatedAt).toLocaleString('ko-KR')]));
+    const csv = '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = `만보기_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  };
+
+  // 오프라인/걷는중 표시 갱신용
+  setInterval(render, 5000);
+  connect();
+})();
+</script>
+</body>
+</html>
