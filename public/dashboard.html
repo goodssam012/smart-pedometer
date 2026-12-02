@@ -116,31 +116,6 @@
     padding: 1px 6px; font-variant-numeric: tabular-nums; }
   .rows.multi .sidtag { display: none; }
 
-  /* 접속 모드 / 인터넷 모드 관리 */
-  .mode { font-size: 13px; font-weight: 700; border-radius: 10px; padding: 8px 10px; margin: -4px 0 12px; line-height: 1.4; }
-  .mode.internet { background: rgba(34,197,94,.12); color: #86efac; border: 1px solid rgba(34,197,94,.35); }
-  .mode.wifi { background: rgba(56,189,248,.10); color: #7dd3fc; border: 1px solid rgba(56,189,248,.3); }
-  .mode.wait { background: rgba(251,191,36,.10); color: #fcd34d; border: 1px solid rgba(251,191,36,.3); }
-  .mode.err { background: rgba(239,68,68,.10); color: #fca5a5; border: 1px solid rgba(239,68,68,.3); }
-  .admin-only { display: none; }
-  .admin .admin-only { display: block; }
-  .netbox { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-  .netrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
-  .netrow b { color: var(--text); }
-  .netbox button { font: inherit; font-size: 13px; border-radius: 8px; padding: 5px 10px; border: 1px solid var(--line); background: #0b1222; color: var(--text); cursor: pointer; }
-  .netbox button.on { border-color: var(--accent); color: var(--accent); }
-  .netstat { font-size: 12px; line-height: 1.5; word-break: break-all; }
-  .key { font-size: 22px; letter-spacing: 4px; font-variant-numeric: tabular-nums; }
-  /* 보기 코드 입력 (다른 기기에서 대시보드를 열 때) */
-  #keyGate { position: fixed; inset: 0; background: var(--bg); z-index: 30; display: none; align-items: center; justify-content: center; padding: 24px; }
-  #keyGate.show { display: flex; }
-  #keyGate .box { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 28px; width: 100%; max-width: 380px; text-align: center; }
-  #keyGate h2 { margin: 0 0 8px; }
-  #keyGate p { color: var(--muted); font-size: 14px; line-height: 1.6; margin: 0 0 16px; }
-  #keyGate input { width: 100%; font-size: 28px; letter-spacing: 8px; text-align: center; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: #0b1222; color: var(--text); }
-  #keyGate button { margin-top: 12px; width: 100%; font: inherit; font-weight: 700; font-size: 16px; padding: 12px; border: 0; border-radius: 12px; background: var(--accent); color: #052e16; cursor: pointer; }
-  #keyMsg { color: var(--bad); font-size: 13px; min-height: 18px; margin-top: 10px; }
-
   /* QR 크게 보기 */
   #qrBig { position: fixed; inset: 0; background: rgba(2,6,23,.92); display: none; align-items: center; justify-content: center; flex-direction: column; gap: 18px; z-index: 10; cursor: zoom-out; }
   #qrBig.show { display: flex; }
@@ -159,15 +134,13 @@
   <aside>
    <div class="card">
     <h2>📱 QR코드를 찍고 참여하세요</h2>
-    <div class="mode" id="mode"></div>
     <div class="qr" id="qr" title="클릭하면 크게 보기"></div>
     <div class="url" id="url"></div>
-    <div class="hint" id="hint"></div>
-    <div class="netbox admin-only">
-      <div class="netrow"><b>🌐 인터넷 모드</b><button id="netBtn"></button></div>
-      <div class="netstat" id="netStat"></div>
-      <div class="netrow" style="margin-top:12px"><span>다른 기기에서 대시보드 볼 때 코드</span></div>
-      <div class="netrow"><b class="key" id="viewKey">------</b><button id="keyBtn" title="코드를 바꾸면 기존 코드로 보던 기기는 끊깁니다">새 코드</button></div>
+    <div class="hint">
+      ① 휴대폰 카메라로 QR 스캔 (PC와 같은 와이파이)<br>
+      ② "안전하지 않음" 경고가 뜨면 <b>고급 → 계속 진행</b><br>
+      ③ 학번·이름 입력 → <b>걸음 측정 시작</b><br>
+      ④ 화면을 켠 채로 걸으면 여기에 실시간 반영!
     </div>
    </div>
    <div class="card">
@@ -221,15 +194,6 @@
 </div>
 
 <div id="toasts"></div>
-<div id="keyGate">
-  <div class="box">
-    <h2>🔒 대시보드 보기 코드</h2>
-    <p>학생 이름이 보이는 화면이라 코드가 필요해요.<br>서버 PC 대시보드의 <b>"다른 기기에서 대시보드 볼 때 코드"</b> 6자리를 입력하세요.</p>
-    <input id="keyInput" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="000000">
-    <button id="keyOk">확인</button>
-    <div id="keyMsg"></div>
-  </div>
-</div>
 <div id="qrBig"><p>📱 QR코드를 찍고 함께 걸어요!</p><div class="qr" id="qr2"></div><div class="url" id="url2"></div></div>
 
 <script>
@@ -263,67 +227,11 @@
     return n > AUTO_TWO_COL && w >= 760 ? 2 : 1;
   }
 
-  // QR / 접속 주소 / 인터넷 모드 상태 (서버가 바뀌었다고 알려 주면 다시 받음)
-  let info = null;
-  function loadInfo() {
-    fetch('/api/info', { cache: 'no-store' }).then(r => r.json()).then(i => { info = i; renderInfo(); }).catch(() => {});
-  }
-  function renderInfo() {
-    const i = info;
-    $('qr').innerHTML = i.qrSvg; $('qr2').innerHTML = i.qrSvg;
-    $('url').textContent = i.joinUrl; $('url2').textContent = i.joinUrl;
-    const st = i.tunnelStatus;
-    const mode = $('mode');
-    if (i.mode === 'internet') {
-      mode.className = 'mode internet'; mode.textContent = '🌐 인터넷 모드 · 와이파이·LTE 어디서나 접속돼요';
-    } else if (st === 'starting' || st === 'downloading') {
-      mode.className = 'mode wait';
-      mode.textContent = st === 'downloading' ? '⏳ 인터넷 모드 준비 중 (처음 한 번 프로그램 내려받는 중)… 지금은 와이파이 주소예요' : '⏳ 인터넷 주소 준비 중… 지금은 와이파이 주소예요';
-    } else if (st === 'error') {
-      mode.className = 'mode err'; mode.textContent = '⚠ 인터넷 연결 실패 · 와이파이 주소로 표시 중 (자동으로 다시 시도해요)';
-    } else {
-      mode.className = 'mode wifi'; mode.textContent = '📶 와이파이 모드 · PC와 같은 와이파이에서만 접속돼요';
-    }
-    $('hint').innerHTML = i.mode === 'internet'
-      ? '① 휴대폰 카메라로 QR 스캔 (와이파이·LTE 모두 OK)<br>② 학번·이름 입력 → <b>걸음 측정 시작</b><br>③ 화면을 켠 채로 걸으면 여기에 실시간 반영!<br><span style="opacity:.75">※ 이 주소는 서버를 다시 켜면 바뀌어요. 그때는 QR을 다시 찍어 주세요.</span>'
-      : '① 휴대폰 카메라로 QR 스캔 (PC와 같은 와이파이)<br>② "안전하지 않음" 경고가 뜨면 <b>고급 → 계속 진행</b><br>③ 학번·이름 입력 → <b>걸음 측정 시작</b><br>④ 화면을 켠 채로 걸으면 여기에 실시간 반영!';
-    if (i.admin) {
-      const on = i.internet;
-      $('netBtn').textContent = on ? '켜짐 (끄기)' : '꺼짐 (켜기)';
-      $('netBtn').className = on ? 'on' : '';
-      const t = i.tunnel || {};
-      const dashUrl = t.url || i.lanUrl.replace('https://', 'http://').replace(/:\d+\/walk$/, ':' + location.port);
-      $('netStat').innerHTML = on
-        ? (t.url ? `연결됨 · 다른 기기 대시보드 주소: <b style="color:var(--text)">${esc(t.url)}</b>`
-                 : t.status === 'error' ? `연결 실패: ${esc(t.error || '')}` : '연결 준비 중…')
-        : `꺼져 있음 · 같은 와이파이의 다른 기기 대시보드 주소: <b style="color:var(--text)">${esc(dashUrl)}</b>`;
-      $('viewKey').textContent = i.viewKey;
-    }
-  }
-  loadInfo();
-  $('netBtn').onclick = () => {
-    const turnOn = !(info && info.internet);
-    if (!turnOn && !confirm('인터넷 모드를 끌까요? 인터넷 주소로 접속 중인 휴대폰은 연결이 끊기고, 같은 와이파이에서만 접속할 수 있게 됩니다.')) return;
-    cmd({ type: 'internet', on: turnOn });
-  };
-  $('keyBtn').onclick = () => { if (confirm('보기 코드를 새로 만들까요? 기존 코드로 보던 다른 기기의 대시보드는 끊깁니다.')) cmd({ type: 'newKey' }); };
-
-  // 보기 코드 (다른 기기에서 열었을 때)
-  let viewKey = sessionStorage.getItem('dash.key') || '';
-  function askKey(wrong, locked) {
-    $('keyGate').classList.add('show');
-    $('keyMsg').textContent = locked ? '잘못된 시도가 너무 많아요. 1분 뒤에 다시 시도해 주세요.' : wrong ? '코드가 맞지 않아요.' : '';
-    $('keyInput').value = ''; $('keyInput').focus();
-  }
-  function submitKey() {
-    viewKey = $('keyInput').value.replace(/\D/g, '').slice(0, 6);
-    if (viewKey.length !== 6) { $('keyMsg').textContent = '6자리 숫자를 입력해 주세요.'; return; }
-    sessionStorage.setItem('dash.key', viewKey);
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'dashboard', key: viewKey }));
-    else connect();
-  }
-  $('keyOk').onclick = submitKey;
-  $('keyInput').addEventListener('keydown', e => { if (e.key === 'Enter') submitKey(); });
+  // QR / 접속 주소
+  fetch('/api/info').then(r => r.json()).then(info => {
+    $('qr').innerHTML = info.qrSvg; $('qr2').innerHTML = info.qrSvg;
+    $('url').textContent = info.joinUrl; $('url2').textContent = info.joinUrl;
+  });
   $('qr').onclick = () => $('qrBig').classList.add('show');
   $('qrBig').onclick = () => $('qrBig').classList.remove('show');
   document.addEventListener('keydown', e => { if (e.key === 'Escape') $('qrBig').classList.remove('show'); });
@@ -333,18 +241,11 @@
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${location.host}/ws`);
-    ws.onopen = () => { retry = 0; ws.send(JSON.stringify({ type: 'dashboard', key: viewKey })); setLive(true); };
+    ws.onopen = () => { retry = 0; ws.send(JSON.stringify({ type: 'dashboard' })); setLive(true); };
     ws.onmessage = e => {
       const m = JSON.parse(e.data);
       if (m.type === 'achieved') { toast(m.name, m.goal); return; }
-      if (m.type === 'info') { loadInfo(); return; }
-      if (m.type === 'needKey') {
-        if (m.wrong || !viewKey) { sessionStorage.removeItem('dash.key'); }
-        askKey(m.wrong, m.locked);
-        return;
-      }
       if (m.type !== 'state') return;
-      $('keyGate').classList.remove('show');
       if (typeof m.admin === 'boolean') { admin = m.admin; document.body.classList.toggle('admin', admin); }
       data = m; render();
     };

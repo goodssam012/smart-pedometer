@@ -14,7 +14,6 @@ const QRCode = require('qrcode');
 const selfsigned = require('selfsigned');
 const crypto = require('crypto');
 const { exec } = require('child_process');
-const { createTunnel } = require('./tunnel');
 
 // 실행파일(.exe)로 실행 중인지: 이때는 화면 파일을 exe 안에서 읽고, 기록·인증서는 exe 옆 폴더에 저장
 let sea = null;
@@ -58,15 +57,7 @@ function lanAddresses() {
 
 const LAN = lanAddresses();
 const LAN_IP = process.env.HOST_IP || (LAN[0] && LAN[0].address) || 'localhost';
-const LAN_JOIN_URL = `https://${LAN_IP}:${HTTPS_PORT}/walk`;
-
-// QR에 넣을 주소: 인터넷 모드(터널)가 연결되어 있으면 그 주소, 아니면 와이파이 주소
-function joinInfo() {
-  const t = tunnel ? tunnel.info() : { enabled: false, status: 'off', url: null, error: '' };
-  if (t.url) return { joinUrl: `${t.url}/walk`, mode: 'internet', tunnel: t };
-  if (PUBLIC_URL) return { joinUrl: `${PUBLIC_URL}/walk`, mode: 'internet', tunnel: t };
-  return { joinUrl: LAN_JOIN_URL, mode: 'wifi', tunnel: t };
-}
+const JOIN_URL = PUBLIC_URL ? `${PUBLIC_URL}/walk` : `https://${LAN_IP}:${HTTPS_PORT}/walk`;
 
 // ---------------------------------------------------------------- 인증서
 async function loadOrCreateCert() {
@@ -116,10 +107,6 @@ const state = {
 try {
   Object.assign(state, JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')));
 } catch (_) { /* 첫 실행 */ }
-if (state.internet === undefined) state.internet = true;             // 인터넷 모드 기본값: 켜짐
-if (!/^\d{6}$/.test(state.viewKey || '')) state.viewKey = newViewKey(); // 다른 기기에서 대시보드를 볼 때 필요한 코드
-
-function newViewKey() { return String(crypto.randomInt(0, 1000000)).padStart(6, '0'); }
 
 let dirtyBroadcast = false;
 let dirtySave = false;
@@ -155,13 +142,9 @@ async function handler(req, res) {
   }
 
   if (p === '/api/info') {
-    const admin = isLocal(req);
-    const j = joinInfo();
-    const qrSvg = await QRCode.toString(j.joinUrl, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
-    const out = { joinUrl: j.joinUrl, mode: j.mode, qrSvg, admin, tunnelStatus: j.tunnel.status };
-    if (admin) Object.assign(out, { tunnel: j.tunnel, internet: state.internet, viewKey: state.viewKey, lanUrl: LAN_JOIN_URL });
+    const qrSvg = await QRCode.toString(JOIN_URL, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
     res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(out));
+    res.end(JSON.stringify({ joinUrl: JOIN_URL, qrSvg, admin: isLocal(req), lan: LAN }));
     return;
   }
 
@@ -207,14 +190,9 @@ function fatal(lines) {
 }
 if (IS_EXE) process.on('uncaughtException', e => fatal(['\n  ❌ 오류가 발생했습니다:', '  ' + ((e && e.stack) || e)]));
 
-// 관리자 = 서버 PC에서 직접 연 경우만.
-// 터널(cloudflared)을 거친 접속도 이 PC(127.0.0.1)에서 들어오므로, Cloudflare가 붙이는 헤더가 있으면 외부 접속으로 봄
 function isLocal(req) {
   const a = req.socket.remoteAddress || '';
-  const loopback = a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
-  const h = req.headers;
-  const proxied = !!(h['cf-connecting-ip'] || h['cf-ray'] || h['x-forwarded-for'] || h['cdn-loop']);
-  return loopback && !proxied;
+  return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 }
 
 // ---------------------------------------------------------------- WebSocket
@@ -252,16 +230,8 @@ setInterval(() => {
   for (const ws of dashboards) if (ws.readyState === 1) ws.send(msg);
 }, 400);
 
-const keyFailures = [];
-function tooManyKeyFailures() {
-  const now = Date.now();
-  while (keyFailures.length && now - keyFailures[0] > 60000) keyFailures.shift();
-  return keyFailures.length > 20;
-}
-
 wss.on('connection', (ws, req) => {
   ws.isAlive = true;
-  ws.keyTries = 0;
   ws.admin = isLocal(req);
   ws.on('pong', () => { ws.isAlive = true; });
 
@@ -272,16 +242,8 @@ wss.on('connection', (ws, req) => {
     // 휴대폰의 연결 확인용 ping
     if (m.type === 'ping') { ws.isAlive = true; send(ws, { type: 'pong' }); return; }
 
-    // ---- 대시보드: 서버 PC는 바로, 다른 기기(와이파이·인터넷)는 보기 코드가 맞아야 학생 정보를 받음
+    // ---- 대시보드
     if (m.type === 'dashboard') {
-      if (!ws.admin && String(m.key || '') !== state.viewKey) {
-        // 코드 무작위 대입 방지: 1분에 틀린 시도가 20번을 넘으면 그 1분 동안은 맞는 코드도 받지 않음
-        if (m.key) keyFailures.push(Date.now());
-        send(ws, { type: 'needKey', wrong: !!m.key });
-        if (m.key && ++ws.keyTries >= 5) ws.close();
-        return;
-      }
-      if (!ws.admin && tooManyKeyFailures()) { send(ws, { type: 'needKey', wrong: true, locked: true }); return; }
       ws.role = 'dashboard';
       dashboards.add(ws);
       send(ws, { ...publicState(), admin: ws.admin });
@@ -289,19 +251,6 @@ wss.on('connection', (ws, req) => {
     }
     if (ws.role === 'dashboard') {
       if (!ws.admin) return; // 관리 기능은 서버 PC에서만
-      if (m.type === 'internet') {
-        state.internet = !!m.on;
-        state.internet ? tunnel.enable() : tunnel.disable();
-        markDirty(); notifyInfo();
-        return;
-      }
-      if (m.type === 'newKey') {
-        state.viewKey = newViewKey();
-        // 기존 코드로 보고 있던 다른 기기의 대시보드는 끊음
-        for (const d of dashboards) if (!d.admin) { dashboards.delete(d); send(d, { type: 'needKey', wrong: false }); }
-        markDirty(); notifyInfo();
-        return;
-      }
       if (m.type === 'reset') {
         state.epoch += 1;
         for (const p of Object.values(state.participants)) { p.steps = 0; p.walkMs = 0; p.cadence = 0; }
@@ -423,20 +372,6 @@ setInterval(() => {
   }
 }, 5000);
 
-// 접속 주소(QR)나 인터넷 모드 상태가 바뀌면 대시보드에 알려 QR을 새로 받게 함
-function notifyInfo() {
-  const msg = JSON.stringify({ type: 'info' });
-  for (const ws of wss.clients) if (ws.role === 'dashboard' && ws.readyState === 1) ws.send(msg);
-}
-
-// ---------------------------------------------------------------- 인터넷 모드 (Cloudflare 터널)
-const tunnel = createTunnel({
-  port: HTTP_PORT,
-  baseDir: BASE_DIR,
-  onChange: () => notifyInfo(),
-  log: line => console.log(line),
-});
-
 function attachWs(server) {
   server.on('upgrade', (req, socket, head) => {
     if (new URL(req.url, 'http://x').pathname !== '/ws') { socket.destroy(); return; }
@@ -473,19 +408,15 @@ function attachWs(server) {
       if (!process.env.NO_BROWSER) openBrowser(`http://localhost:${HTTP_PORT}`);
     }
     console.log(`  대시보드 (이 PC에서 열기) : http://localhost:${HTTP_PORT}`);
-    console.log(`  와이파이 접속 주소         : ${LAN_JOIN_URL}`);
+    console.log(`  휴대폰 접속 주소 (QR)     : ${JOIN_URL}`);
     if (LAN.length > 1) {
       console.log('\n  감지된 네트워크 주소:');
       for (const l of LAN) console.log(`   - ${l.address}  (${l.name})`);
-      console.log('  와이파이 주소가 틀리면 HOST_IP 환경변수로 지정하세요.');
+      console.log('  QR 주소가 틀리면 HOST_IP 환경변수로 지정하세요.');
     }
-    // 인터넷 모드: 대시보드에서 끄고 켤 수 있음 (NO_TUNNEL=1 이면 이번 실행에서는 끔)
-    if (state.internet && !process.env.NO_TUNNEL && !PUBLIC_URL) {
-      console.log('\n  🌐 인터넷 모드를 준비하는 중… 준비되면 QR코드가 인터넷 주소로 바뀝니다.');
-      tunnel.enable();
-    } else if (!PUBLIC_URL) {
-      console.log('\n  📶 와이파이 모드: 휴대폰과 PC가 같은 와이파이에 있어야 하고, "안전하지 않음" 경고가 뜹니다.');
-      console.log('    [고급] → [계속 진행]을 누르면 됩니다.');
+    if (!PUBLIC_URL) {
+      console.log('\n  ※ 자체 서명 인증서를 쓰므로 휴대폰에서 "안전하지 않음" 경고가 뜹니다.');
+      console.log('    [고급] → [계속 진행]을 누르면 됩니다. (휴대폰과 PC는 같은 와이파이)');
     }
     console.log('');
   });
