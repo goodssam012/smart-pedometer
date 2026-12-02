@@ -47,7 +47,7 @@
   #steps { font-size: 56px; font-weight: 800; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
   .sub { color: var(--muted); font-size: 14px; }
   #name { font-weight: 700; color: var(--accent2); }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 16px; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 16px; }
   .stat { background: #0b1222; border-radius: 14px; padding: 12px 6px; text-align: center; }
   .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
   .stat span { font-size: 12px; color: var(--muted); }
@@ -112,6 +112,7 @@
         <div class="stat"><b id="dist">0.00</b><span>거리 (km)</span></div>
         <div class="stat"><b id="kcal">0</b><span>칼로리 (kcal)</span></div>
         <div class="stat"><b id="cad">0</b><span>분당 걸음</span></div>
+        <div class="stat"><b id="wtime">0초</b><span>걸은 시간</span></div>
       </div>
       <div class="row">
         <button class="primary" id="toggleBtn">▶ 걸음 측정 시작</button>
@@ -191,6 +192,7 @@
     return { grade, cls, num, label: `${grade}학년 ${cls}반 ${num}번` };
   }
   let steps = LS.get('steps', 0);
+  let walkMs = LS.get('walkMs', 0); // 실제로 걸은 시간(밀리초)
   let epoch = LS.get('epoch', 0);
   let goal = LS.get('goal', 10000);
   let sens = LS.get('sens', 1.2);
@@ -212,12 +214,13 @@
       if (m.type === 'welcome' && reloadIfOutdated(m.version)) return;
       if (m.type === 'needSid') { stop(); showJoin(); $('joinMsg').textContent = '학번을 입력해 주세요. 기존 걸음 수는 그대로 유지돼요.'; return; }
       if (m.type === 'welcome') {
-        if (m.epoch !== epoch) { steps = 0; epoch = m.epoch; } // 대시보드에서 초기화됨
+        if (m.epoch !== epoch) { steps = 0; walkMs = 0; epoch = m.epoch; } // 대시보드에서 초기화됨
         steps = Math.max(steps, m.steps || 0);
+        walkMs = Math.max(walkMs, m.walkMs || 0);
         goal = m.goal || goal;
         save(); render(); lastSent = -1; pushSteps(); checkGoal();
       } else if (m.type === 'reset') {
-        epoch = m.epoch; steps = 0; detector.reset(); save(); render(true);
+        epoch = m.epoch; steps = 0; walkMs = 0; detector.reset(); save(); render(true);
         if (name && sid) sendJoin(); // 참가자 전체 삭제 후에도 다시 목록에 나타나도록
         flash('선생님(관리자)이 기록을 초기화했어요.');
       } else if (m.type === 'goal') {
@@ -234,10 +237,10 @@
     ws.onerror = () => ws.close();
   }
   function wsSend(o) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; } return false; }
-  function sendJoin() { wsSend({ type: 'join', id, sid, name, steps, epoch }); }
+  function sendJoin() { wsSend({ type: 'join', id, sid, name, steps, walkMs: Math.round(walkMs), epoch }); }
   function pushSteps() {
     if (steps === lastSent) return;
-    if (wsSend({ type: 'steps', steps, cadence: detector.cadence(), epoch })) lastSent = steps;
+    if (wsSend({ type: 'steps', steps, walkMs: Math.round(walkMs), cadence: detector.cadence(), epoch })) lastSent = steps;
   }
   setInterval(() => { pushSteps(); }, 1000);
   setInterval(() => { lastSent = -1; }, 10000); // 걸음 속도 갱신용 주기 전송
@@ -253,7 +256,7 @@
   // 5) 걸음 간격 0.25~2초만 인정, 연속 4걸음 이상 이어질 때 확정(흔들기·오작동 방지)
   const detector = (() => {
     let gravity = null, smooth = 0, above = false, lastStep = 0;
-    let pending = 0, pendingStart = 0, walking = false;
+    let pending = 0, pendingStart = 0, walking = false, lastCommit = 0;
     const times = [];
     const CONFIRM = 4, MIN_GAP = 250, MAX_GAP = 2000;
     const wave = [];
@@ -277,7 +280,8 @@
             commit(1, t);
           } else {
             pending += 1;
-            if (pending >= CONFIRM) { walking = true; commit(pending, t); pending = 0; }
+            if (pending === 1) pendingStart = t;
+            if (pending >= CONFIRM) { walking = true; commit(pending, t, t - pendingStart); pending = 0; }
           }
         }
       } else if (above && smooth < sens * 0.3) {
@@ -285,10 +289,15 @@
       }
       return walking;
     }
-    function commit(n, t) {
+    // 걸은 시간: 걸음과 걸음 사이 간격(2초 이하)만 더함 → 멈춰 있던 시간은 제외
+    function commit(n, t, firstSpan) {
+      let walked = 0;
+      if (firstSpan !== undefined) walked = firstSpan;                 // 걷기 확정 순간: 첫 걸음부터의 시간
+      else if (lastCommit && t - lastCommit <= MAX_GAP) walked = t - lastCommit;
+      lastCommit = t;
       for (let i = 0; i < n; i++) times.push(t);
       while (times.length && t - times[0] > 10000) times.shift();
-      onSteps(n);
+      onSteps(n, walked);
     }
     function cadence() {
       const now = performance.now();
@@ -296,12 +305,13 @@
       if (times.length < 2 || now - times[times.length - 1] > 3000) return 0;
       return Math.round(times.length * 6); // 최근 10초 × 6 = 분당
     }
-    function reset() { pending = 0; walking = false; times.length = 0; }
+    function reset() { pending = 0; walking = false; times.length = 0; lastCommit = 0; }
     return { feed, cadence, reset, wave, isWalking: () => walking };
   })();
 
-  function onSteps(n) {
+  function onSteps(n, walked = 0) {
     steps += n;
+    walkMs += walked;
     save(); render(true);
     if (!checkGoal() && navigator.vibrate && steps % 1000 < n) navigator.vibrate(80);  // 1,000걸음마다 진동
   }
@@ -451,7 +461,11 @@
   });
 
   // ------------------------------------------------ 화면
-  function save() { LS.set('steps', steps); LS.set('epoch', epoch); LS.set('goal', goal); }
+  function fmtDur(ms) {
+    const sec = Math.floor(ms / 1000), h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s2 = sec % 60;
+    return h ? `${h}시간 ${m}분` : m ? `${m}분 ${s2}초` : `${s2}초`;
+  }
+  function save() { LS.set('walkMs', Math.round(walkMs)); LS.set('steps', steps); LS.set('epoch', epoch); LS.set('goal', goal); }
   function render(bump) {
     $('steps').textContent = fmt(steps);
     $('goal').textContent = fmt(goal);
@@ -461,6 +475,7 @@
     $('dist').textContent = (steps * stride / 100000).toFixed(2);
     $('kcal').textContent = fmt(Math.round(steps * 0.04));
     $('cad').textContent = detector.cadence();
+    $('wtime').textContent = fmtDur(walkMs);
     const ps = parseSid(sid);
     $('name').textContent = (ps ? ps.label + ' ' : '') + name;
     if (bump) { const s = $('steps'); s.classList.remove('bump'); void s.offsetWidth; s.classList.add('bump'); }
@@ -527,7 +542,7 @@
 
   if (demo) {
     $('demoBtn').classList.remove('hidden');
-    $('demoBtn').onclick = () => onSteps(10);
+    $('demoBtn').onclick = () => onSteps(10, 5500); // 10걸음 ≈ 5.5초
   }
 
   connect();

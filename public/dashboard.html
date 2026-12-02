@@ -72,6 +72,7 @@
   .rows.multi .ach { padding: 2px 5px; }
   .rows.multi .ach em { display: none; }
   .rows.multi .num { font-size: 18px; }
+  .num small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-top: 1px; white-space: nowrap; }
   .rows.multi .rank { font-size: 16px; }
   .rows.multi .cad { font-size: 12px; }
   .board-head { flex-wrap: wrap; gap: 8px; }
@@ -200,6 +201,16 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const fmt = n => n.toLocaleString('ko-KR');
+  // 걸은 시간 표시: 12분 3초 / 1시간 2분
+  const fmtDur = ms => {
+    const sec = Math.floor((ms || 0) / 1000), h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s2 = sec % 60;
+    return h ? `${h}시간 ${m}분` : m ? `${m}분 ${s2}초` : `${s2}초`;
+  };
+  // CSV용: 01:02:03
+  const hms = ms => {
+    const sec = Math.floor((ms || 0) / 1000);
+    return [Math.floor(sec / 3600), Math.floor(sec % 3600 / 60), sec % 60].map(v => String(v).padStart(2, '0')).join(':');
+  };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   let data = { participants: [], goal: 10000 };
@@ -304,7 +315,7 @@
         el.className = 'rowp';
         el.innerHTML = `<div class="rank"></div>
           <div class="who"><span class="on-dot"></span><span class="ach" title="목표 달성">🏆<em> 달성</em></span><span class="sidtag"></span><span class="nm"></span></div>
-          <div class="bar"><i></i></div><div class="num"></div><div class="cad"></div>
+          <div class="bar"><i></i></div><div class="num"><span class="n"></span><small class="wt" title="실제로 걸은 시간"></small></div><div class="cad"></div>
           <button class="del" title="참가자 삭제">✕</button>`;
         el.querySelector('.del').dataset.del = p.id;
         el.style.transition = 'none';
@@ -334,7 +345,8 @@
         num.classList.add('flash');
         clearTimeout(num._t); num._t = setTimeout(() => num.classList.remove('flash'), 600);
       }
-      num.textContent = fmt(p.steps);
+      num.querySelector('.n').textContent = fmt(p.steps);
+      num.querySelector('.wt').textContent = '⏱ ' + fmtDur(p.walkMs);
       q('.cad').className = `cad ${isWalking ? 'walking' : ''}`;
       q('.cad').textContent = isWalking ? `🚶 ${p.cadence}/분` : p.online ? '대기' : '오프라인';
       el.style.width = colW + 'px';
@@ -354,7 +366,7 @@
       if (!groups.has(key)) groups.set(key, { key, grade: p.grade || 99, cls: p.cls || 99,
         label: p.grade ? `${p.grade}학년 ${p.cls}반` : '학번 없음', total: 0, n: 0, done: 0 });
       const g = groups.get(key);
-      g.total += p.steps; g.n += 1; if (p.steps >= goal) g.done += 1;
+      g.total += p.steps; g.n += 1; g.walk = (g.walk || 0) + (p.walkMs || 0); if (p.steps >= goal) g.done += 1;
     }
     const list = [...groups.values()].map(g => ({ ...g, avg: Math.round(g.total / g.n) }));
     if (!list.length) { $('classes').innerHTML = '<div class="cls-empty">학번을 입력한 참가자가 생기면 반별로 집계돼요</div>'; return; }
@@ -366,7 +378,7 @@
       const r = g.key === 'none' ? '' : ++rank;
       return `<div class="cls-row">
         <div class="cls-rank r${r}">${r}</div>
-        <div class="cls-name">${esc(g.label)}<small>${g.n}명${g.done ? ` · 🏆${g.done}` : ''}</small></div>
+        <div class="cls-name">${esc(g.label)}<small>${g.n}명${g.done ? ` · 🏆${g.done}` : ''} · ⏱ 평균 ${fmtDur(g.walk / g.n)}</small></div>
         <div class="cls-val">${fmt(val(g))}</div>
         <div class="cls-bar"><i style="width:${val(g) / max * 100}%"></i></div>
       </div>`;
@@ -429,9 +441,9 @@
   $('resetBtn').onclick = () => { if (confirm('모든 참가자의 걸음 수를 0으로 초기화할까요?')) cmd({ type: 'reset' }); };
   $('clearBtn').onclick = () => { if (confirm('참가자 목록을 전부 삭제할까요? 되돌릴 수 없어요.')) cmd({ type: 'clear' }); };
   $('csvBtn').onclick = () => {
-    const rows = [['순위', '학번', '학년', '반', '번호', '이름', '걸음수', '목표달성률(%)', '마지막 갱신']];
+    const rows = [['순위', '학번', '학년', '반', '번호', '이름', '걸음수', '걸은 시간', '걸은 시간(분)', '목표달성률(%)', '마지막 갱신']];
     data.participants.slice().sort((a, b) => b.steps - a.steps).forEach((p, i) =>
-      rows.push([i + 1, p.sid || '', p.grade || '', p.cls || '', p.num || '', p.name, p.steps, Math.round(p.steps / data.goal * 100), new Date(p.updatedAt).toLocaleString('ko-KR')]));
+      rows.push([i + 1, p.sid || '', p.grade || '', p.cls || '', p.num || '', p.name, p.steps, hms(p.walkMs), ((p.walkMs || 0) / 60000).toFixed(1), Math.round(p.steps / data.goal * 100), new Date(p.updatedAt).toLocaleString('ko-KR')]));
     const csv = '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));

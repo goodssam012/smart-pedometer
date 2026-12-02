@@ -250,7 +250,7 @@ wss.on('connection', (ws, req) => {
       if (!ws.admin) return; // 관리 기능은 서버 PC에서만
       if (m.type === 'reset') {
         state.epoch += 1;
-        for (const p of Object.values(state.participants)) { p.steps = 0; p.cadence = 0; }
+        for (const p of Object.values(state.participants)) { p.steps = 0; p.walkMs = 0; p.cadence = 0; }
         sendToWalkers({ type: 'reset', epoch: state.epoch });
         markDirty();
       } else if (m.type === 'clear') {
@@ -293,6 +293,7 @@ wss.on('connection', (ws, req) => {
             p = state.participants[id] = { ...other, id };
           } else {
             p.steps = Math.max(p.steps, other.steps);
+            p.walkMs = Math.max(p.walkMs || 0, other.walkMs || 0);
           }
           delete state.participants[other.id];
         }
@@ -301,9 +302,13 @@ wss.on('connection', (ws, req) => {
       p.name = cleanName(m.name);
       Object.assign(p, sid || { sid: '', grade: 0, cls: 0, num: 0 });
       // 같은 회차(epoch)라면 휴대폰에 남은 기록과 서버 기록 중 큰 값을 사용
-      if (m.epoch === state.epoch) p.steps = Math.max(p.steps, clampSteps(m.steps));
+      if (m.epoch === state.epoch) {
+        p.steps = Math.max(p.steps, clampSteps(m.steps));
+        p.walkMs = Math.max(p.walkMs || 0, clampWalk(m.walkMs));
+      }
+      p.walkMs = p.walkMs || 0;
       p.updatedAt = now;
-      send(ws, { type: 'welcome', epoch: state.epoch, steps: p.steps, goal: state.goal, version: appVersion() });
+      send(ws, { type: 'welcome', epoch: state.epoch, steps: p.steps, walkMs: p.walkMs, goal: state.goal, version: appVersion() });
       if (!sid) send(ws, { type: 'needSid' }); // 학번 없이 참여한 경우 학번 입력 요청
       markDirty();
       return;
@@ -314,6 +319,7 @@ wss.on('connection', (ws, req) => {
       const p = state.participants[ws.pid];
       const prev = p.steps;
       p.steps = clampSteps(m.steps);
+      if (m.walkMs !== undefined) p.walkMs = clampWalk(m.walkMs); // 걸은 시간(ms), 예전 화면은 보내지 않음
       if (prev < state.goal && p.steps >= state.goal) {
         const msg = JSON.stringify({ type: 'achieved', name: p.name, goal: state.goal });
         for (const d of dashboards) if (d.readyState === 1) d.send(msg);
@@ -341,6 +347,12 @@ function parseSid(v) {
   const grade = +v[0], cls = +v.slice(1, -2), num = +v.slice(-2);
   if (cls < 1 || num < 1) return null;
   return { sid: v, grade, cls, num };
+}
+
+// 걸은 시간: 0 ~ 24시간(ms)
+function clampWalk(v) {
+  v = Math.floor(Number(v) || 0);
+  return Math.max(0, Math.min(86400000, v));
 }
 
 function clampSteps(v) {
