@@ -201,16 +201,28 @@
   const demo = new URLSearchParams(location.search).has('demo');
 
   // ------------------------------------------------ 서버 연결
-  let ws = null, retry = 0, lastSent = -1;
+  // 와이파이가 조용히 끊겨도(신호 약화) 빨리 알아채도록:
+  //  - 3초마다 서버에 ping, 8초 동안 아무 응답이 없으면 끊긴 것으로 보고 즉시 새로 연결
+  //  - 휴대폰이 네트워크 복구를 알리면(online 이벤트) 바로 재연결
+  //  - 재연결 간격은 0.5초부터 최대 5초
+  let ws = null, retry = 0, lastSent = -1, lastHeard = 0, reconnectTimer = null;
+  const PING_EVERY = 3000, DEAD_AFTER = 8000, CONNECT_TIMEOUT = 4000; // 연결 시도는 4초 안에 안 되면 다시
   function connect() {
+    clearTimeout(reconnectTimer); reconnectTimer = null;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${location.host}/ws`);
-    ws.onopen = () => {
-      retry = 0; setConn(true);
+    const sock = new WebSocket(`${proto}//${location.host}/ws`);
+    ws = sock;
+    lastHeard = Date.now();
+    sock.onopen = () => {
+      if (sock !== ws) return;
+      retry = 0; lastHeard = Date.now(); setConn(true);
       if (name && sid) sendJoin();
     };
-    ws.onmessage = e => {
+    sock.onmessage = e => {
+      if (sock !== ws) return;
+      lastHeard = Date.now();
       const m = JSON.parse(e.data);
+      if (m.type === 'pong') return;
       if (m.type === 'welcome' && reloadIfOutdated(m.version)) return;
       if (m.type === 'needSid') { stop(); showJoin(); $('joinMsg').textContent = '학번을 입력해 주세요. 기존 걸음 수는 그대로 유지돼요.'; return; }
       if (m.type === 'welcome') {
@@ -230,11 +242,40 @@
         name = ''; LS.set('name', ''); stop(); showJoin();
       }
     };
-    ws.onclose = () => {
+    sock.onclose = () => {
+      if (sock !== ws) return;
       setConn(false);
-      setTimeout(connect, Math.min(10000, 1000 * 2 ** retry++));
+      scheduleReconnect();
     };
-    ws.onerror = () => ws.close();
+    sock.onerror = () => { try { sock.close(); } catch {} };
+  }
+  function scheduleReconnect() {
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(connect, Math.min(5000, 500 * 2 ** retry++));
+  }
+  // 응답 없는 연결은 버리고 바로 새로 연결 (기록은 휴대폰에 있으므로 새 연결로 전부 다시 전송됨)
+  function reconnectNow() {
+    const old = ws;
+    if (old) { old.onopen = old.onmessage = old.onclose = old.onerror = null; try { old.close(); } catch {} }
+    setConn(false);
+    connect();
+  }
+  setInterval(() => {
+    if (!ws) return;
+    const silent = Date.now() - lastHeard;
+    if (ws.readyState === 1) {
+      if (silent > DEAD_AFTER) reconnectNow();
+      else ws.send('{"type":"ping"}');
+    } else if (ws.readyState === 0 && silent > CONNECT_TIMEOUT) {
+      reconnectNow(); // 연결 시도 자체가 응답 없이 멈춘 경우
+    }
+  }, PING_EVERY);
+  window.addEventListener('online', reconnectNow);
+  // 화면이 다시 켜지면 바로 확인: 3초 안에 응답이 없으면 재연결
+  function probeConnection() {
+    if (!ws || ws.readyState > 1) { reconnectNow(); return; }
+    lastHeard = Math.min(lastHeard, Date.now() - (DEAD_AFTER - 3000));
+    if (ws.readyState === 1) ws.send('{"type":"ping"}');
   }
   function wsSend(o) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; } return false; }
   function sendJoin() { wsSend({ type: 'join', id, sid, name, steps, walkMs: Math.round(walkMs), epoch }); }
@@ -457,7 +498,7 @@
   }
   function releaseWakeLock() { try { wakeLock && wakeLock.release(); } catch {} wakeLock = null; }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { checkVersion(); if (running) requestWakeLock(); lastSent = -1; pushSteps(); }
+    if (document.visibilityState === 'visible') { checkVersion(); probeConnection(); if (running) requestWakeLock(); lastSent = -1; pushSteps(); }
   });
 
   // ------------------------------------------------ 화면

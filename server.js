@@ -239,6 +239,9 @@ wss.on('connection', (ws, req) => {
     let m;
     try { m = JSON.parse(raw); } catch { return; }
 
+    // 휴대폰의 연결 확인용 ping
+    if (m.type === 'ping') { ws.isAlive = true; send(ws, { type: 'pong' }); return; }
+
     // ---- 대시보드
     if (m.type === 'dashboard') {
       ws.role = 'dashboard';
@@ -360,14 +363,14 @@ function clampSteps(v) {
   return Math.max(0, Math.min(10000000, v));
 }
 
-// 끊긴 연결 정리
+// 끊긴 연결 정리: 5초마다 확인, 10초 동안 응답 없으면 끊음 → 대시보드 "접속 중" 표시가 빨리 갱신됨
 setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.isAlive) { ws.terminate(); continue; }
     ws.isAlive = false;
     ws.ping();
   }
-}, 15000);
+}, 5000);
 
 function attachWs(server) {
   server.on('upgrade', (req, socket, head) => {
