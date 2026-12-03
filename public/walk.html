@@ -207,15 +207,58 @@
   //  - 재연결 간격은 0.5초부터 최대 5초
   let ws = null, retry = 0, lastSent = -1, lastHeard = 0, reconnectTimer = null;
   const PING_EVERY = 3000, DEAD_AFTER = 8000, CONNECT_TIMEOUT = 4000; // 연결 시도는 4초 안에 안 되면 다시
+  // 아이폰 Safari는 자체 서명 인증서에서 WebSocket(wss)을 막는 경우가 있어,
+  // 일반 https 요청을 1초마다 주고받는 연결(HttpSock)을 WebSocket과 같은 모양으로 만들어 씀
+  class HttpSock {
+    constructor() {
+      this.readyState = 0; this.sid = null; this.out = []; this.timer = null; this.busy = false;
+      this.onopen = this.onmessage = this.onclose = this.onerror = null;
+      this.poll();
+    }
+    send(str) { if (this.readyState === 1) this.out.push(JSON.parse(str)); }
+    close() { this.fail(); }
+    fail() {
+      if (this.readyState === 3) return;
+      this.readyState = 3; clearTimeout(this.timer);
+      if (this.onclose) this.onclose();
+    }
+    async poll() {
+      if (this.readyState > 1 || this.busy) return;
+      this.busy = true;
+      const msgs = this.out; this.out = [];
+      const ctl = new AbortController();
+      const to = setTimeout(() => ctl.abort(), 6000);
+      try {
+        const r = await fetch('/api/poll', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
+          body: JSON.stringify({ sid: this.sid, msgs }), signal: ctl.signal });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const d = await r.json();
+        if (this.readyState > 1) return;
+        this.sid = d.sid;
+        if (this.readyState === 0) { this.readyState = 1; if (this.onopen) this.onopen(); }
+        for (const m of d.msgs || []) { if (this.readyState !== 1) break; if (this.onmessage) this.onmessage({ data: m }); }
+      } catch (e) {
+        this.busy = false; clearTimeout(to);
+        this.fail(); return;
+      }
+      clearTimeout(to); this.busy = false;
+      // 보낼 것이 있으면 바로, 없으면 1초 뒤에 다시 요청
+      if (this.readyState === 1) this.timer = setTimeout(() => this.poll(), this.out.length ? 50 : 1000);
+    }
+  }
+  // 아이폰·아이패드는 처음부터 HTTP 연결, 다른 휴대폰도 WebSocket이 연속 2번 실패하면 HTTP 연결로 전환
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let useHttp = isIOS || sessionStorage.getItem('pedo.http') === '1' || /[?&]http(=|&|$)/.test(location.search);
+  let wsFails = 0;
   function connect() {
     clearTimeout(reconnectTimer); reconnectTimer = null;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const sock = new WebSocket(`${proto}//${location.host}/ws`);
+    const sock = useHttp ? new HttpSock() : new WebSocket(`${proto}//${location.host}/ws`);
     ws = sock;
     lastHeard = Date.now();
     sock.onopen = () => {
       if (sock !== ws) return;
-      retry = 0; lastHeard = Date.now(); setConn(true);
+      sock.__opened = true; retry = 0; wsFails = 0; lastHeard = Date.now(); setConn(true);
       if (name && sid) sendJoin();
     };
     sock.onmessage = e => {
@@ -244,6 +287,7 @@
     };
     sock.onclose = () => {
       if (sock !== ws) return;
+      noteFail(sock);
       setConn(false);
       scheduleReconnect();
     };
@@ -254,8 +298,14 @@
     reconnectTimer = setTimeout(connect, Math.min(5000, 500 * 2 ** retry++));
   }
   // 응답 없는 연결은 버리고 바로 새로 연결 (기록은 휴대폰에 있으므로 새 연결로 전부 다시 전송됨)
+  // 한 번도 열리지 못한 WebSocket이 연속 2번이면 HTTP 연결로 바꿈
+  function noteFail(sock) {
+    if (useHttp || sock instanceof HttpSock || sock.readyState === 1 || sock.__opened) return;
+    if (++wsFails >= 2) { useHttp = true; sessionStorage.setItem('pedo.http', '1'); }
+  }
   function reconnectNow() {
     const old = ws;
+    if (old && old.readyState === 0) noteFail(old);
     if (old) { old.onopen = old.onmessage = old.onclose = old.onerror = null; try { old.close(); } catch {} }
     setConn(false);
     connect();

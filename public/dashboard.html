@@ -21,26 +21,26 @@
   @keyframes pulse { 70% { box-shadow: 0 0 0 10px rgba(34,197,94,0); } 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); } }
 
   /* 3단 배치: 왼쪽 QR · 가운데 순위 · 오른쪽 반별 순위 (한 화면에 모두 보이게) */
-  .layout { display: grid; grid-template-columns: 230px minmax(0, 1fr) 270px; grid-template-areas: "qr main cls";
+  .layout { display: grid; grid-template-columns: 270px minmax(0, 1fr) 270px; grid-template-areas: "qr main cls";
     gap: 18px; margin-top: 18px; align-items: start; }
   .layout > .side-qr { grid-area: qr; }
   .layout > main { grid-area: main; min-width: 0; }
   .layout > .side-cls { grid-area: cls; }
   /* 화면이 좁으면 반별 순위를 순위표 아래로, 더 좁으면 한 줄로 */
-  @media (max-width: 1500px) { .layout { grid-template-columns: 210px minmax(0, 1fr) 240px; } }
-  @media (max-width: 1200px) { .layout { grid-template-columns: 230px minmax(0, 1fr); grid-template-areas: "qr main" "qr cls"; } }
+  @media (max-width: 1500px) { .layout { grid-template-columns: 240px minmax(0, 1fr) 230px; } }
+  @media (max-width: 1200px) { .layout { grid-template-columns: 240px minmax(0, 1fr); grid-template-areas: "qr main" "qr cls"; } }
   @media (max-width: 900px) { .layout { grid-template-columns: 1fr; grid-template-areas: "qr" "main" "cls"; } }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px; }
   aside.side-qr .card { padding: 14px 16px; }
   aside.side-qr .card h2 { margin-bottom: 10px; font-size: 14px; }
   /* 옆 칸의 QR은 작게 (크게 볼 때는 클릭) */
-  aside.side-qr .qr { width: 150px; margin: 0 auto; padding: 8px; border-radius: 10px; }
+  aside.side-qr .qr { width: min(100%, 236px); margin: 0 auto; padding: 8px; border-radius: 10px; }
   aside.side-qr .url { margin-top: 8px; font-size: 12px; }
   aside.side-qr .hint { font-size: 11.5px; line-height: 1.55; margin-top: 8px; }
   aside.side-qr .ssid { font-size: 15px; margin-top: 8px; }
   /* 세로가 낮은 화면(1366×768 등)에서는 QR을 조금 더 작게 */
-  @media (max-height: 900px) { aside.side-qr .qr { width: 124px; } aside.side-qr .hint { margin-top: 6px; } }
-  @media (max-height: 760px) { aside.side-qr .qr { width: 104px; } aside.side-qr .card { padding: 12px 14px; } }
+  @media (max-height: 900px) { aside.side-qr .qr { width: min(100%, 180px); } aside.side-qr .hint { display: none; } }
+  @media (max-height: 760px) { aside.side-qr .qr { width: min(100%, 158px); } aside.side-qr .card { padding: 12px 14px; } }
   .card h2 { margin: 0 0 14px; font-size: 15px; color: var(--muted); font-weight: 600; }
 
   .qr { background: #fff; border-radius: 14px; padding: 12px; cursor: zoom-in; }
@@ -120,6 +120,9 @@
   aside { display: flex; flex-direction: column; gap: 20px; }
   .cls-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
   .cls-head h2 { margin: 0; }
+  .cls-head h2 { white-space: nowrap; }
+  .cls-head .sortbtns { display: flex; gap: 4px; flex: none; }
+  .side-cls .sortbtns button { padding: 4px 9px; }
   .cls-row { display: grid; grid-template-columns: 26px 1fr auto; gap: 4px 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
   .cls-row:last-child { border-bottom: 0; }
   .cls-rank { font-weight: 800; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }

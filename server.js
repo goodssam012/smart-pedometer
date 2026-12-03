@@ -166,6 +166,8 @@ async function handler(req, res) {
     return;
   }
 
+  if (p === '/api/poll' && req.method === 'POST') { handlePoll(req, res); return; }
+
   if (p === '/api/info') {
     const qrSvg = await QRCode.toString(JOIN_URL, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
     const admin = isLocal(req);
@@ -270,11 +272,17 @@ wss.on('connection', (ws, req) => {
   ws.isAlive = true;
   ws.admin = isLocal(req);
   ws.on('pong', () => { ws.isAlive = true; });
-
   ws.on('message', raw => {
     let m;
     try { m = JSON.parse(raw); } catch { return; }
+    handleMessage(ws, m);
+  });
+  ws.on('close', () => handleClose(ws));
+});
 
+// WebSocket과 HTTP 연결(아이폰용)이 함께 쓰는 메시지 처리
+function handleMessage(ws, m) {
+    if (!m || typeof m !== 'object') return;
     // 휴대폰의 연결 확인용 ping
     if (m.type === 'ping') { ws.isAlive = true; send(ws, { type: 'pong' }); return; }
 
@@ -378,17 +386,68 @@ wss.on('connection', (ws, req) => {
       p.updatedAt = Date.now();
       markDirty();
     }
-  });
+}
 
-  ws.on('close', () => {
-    dashboards.delete(ws);
-    if (ws.pid) {
-      const set = walkerSockets.get(ws.pid);
-      if (set) { set.delete(ws); if (!set.size) walkerSockets.delete(ws.pid); }
-      markDirty();
-    }
+function handleClose(ws) {
+  dashboards.delete(ws);
+  if (ws.pid) {
+    const set = walkerSockets.get(ws.pid);
+    if (set) { set.delete(ws); if (!set.size) walkerSockets.delete(ws.pid); }
+    markDirty();
+  }
+}
+
+// ---------------------------------------------------------------- HTTP 연결 (아이폰용)
+// 아이폰 Safari는 자체 서명 인증서 경고를 "계속 진행"해도 WebSocket(wss) 연결은 막는 경우가 있음.
+// 그래서 휴대폰이 1초마다 일반 https 요청으로 보낼 메시지를 올리고, 받을 메시지를 가져가는 방식도 지원.
+const httpSessions = new Map(); // 세션 id -> WebSocket처럼 쓰는 가짜 연결
+const HTTP_SESSION_TTL = 10000; // 10초 동안 요청이 없으면 끊긴 것으로 봄
+const HTTP_ALLOWED = new Set(['ping', 'join', 'steps']); // 휴대폰 기능만 허용
+
+function newHttpSession() {
+  const vs = {
+    id: crypto.randomUUID(), readyState: 1, admin: false, isAlive: true, http: true, lastPoll: Date.now(), q: [],
+    send(str) { if (this.q.length < 200) this.q.push(str); },
+  };
+  httpSessions.set(vs.id, vs);
+  return vs;
+}
+
+function handlePoll(req, res) {
+  let body = '', size = 0;
+  req.on('data', d => {
+    size += d.length;
+    if (size > 64 * 1024) { res.writeHead(413); res.end(); req.destroy(); return; }
+    body += d;
   });
-});
+  req.on('end', () => {
+    if (res.writableEnded) return;
+    let data;
+    try { data = JSON.parse(body || '{}'); } catch { data = null; }
+    const reply = (code, obj) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+    if (!data || typeof data !== 'object') return reply(400, { error: 'bad request' });
+    let vs;
+    if (data.sid) {
+      vs = httpSessions.get(String(data.sid));
+      if (!vs) return reply(410, { error: 'session expired' }); // 서버 재시작 등 → 휴대폰이 새로 연결
+    } else {
+      if (httpSessions.size >= 3000) return reply(503, { error: 'too many' });
+      vs = newHttpSession();
+    }
+    vs.lastPoll = Date.now();
+    const msgs = Array.isArray(data.msgs) ? data.msgs.slice(0, 50) : [];
+    for (const m of msgs) if (m && HTTP_ALLOWED.has(m.type)) handleMessage(vs, m);
+    const out = vs.q; vs.q = [];
+    reply(200, { sid: vs.id, msgs: out });
+  });
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const vs of httpSessions.values()) {
+    if (now - vs.lastPoll > HTTP_SESSION_TTL) { vs.readyState = 3; httpSessions.delete(vs.id); handleClose(vs); }
+  }
+}, 2000);
 
 // 학번: 첫 자리 = 학년, 끝 두 자리 = 번호, 가운데 1~2자리 = 반  (예: 30215 → 3학년 2반 15번)
 function parseSid(v) {
