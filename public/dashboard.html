@@ -116,10 +116,31 @@
     padding: 1px 6px; font-variant-numeric: tabular-nums; }
   .rows.multi .sidtag { display: none; }
 
+  /* 와이파이 접속 QR (서버 PC 대시보드에서만 보임) */
+  #wifiCard { display: none; }
+  .admin #wifiCard { display: block; }
+  .ssid { text-align: center; font-weight: 700; font-size: 18px; margin-top: 10px; word-break: break-all; }
+  .wset { margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .wset summary { cursor: pointer; }
+  .wset label { display: block; margin: 10px 0 4px; }
+  .wset input[type=text], .wset input[type=password] { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; border-radius: 8px; padding: 7px 10px; border: 1px solid var(--line); background: #0b1222; color: var(--text); }
+  .wset .pw { display: flex; gap: 6px; }
+  .wset button { font: inherit; font-size: 13px; border-radius: 8px; padding: 7px 10px; border: 1px solid var(--line); background: #0b1222; color: var(--text); cursor: pointer; white-space: nowrap; }
+  .wset button.primary { background: var(--accent); color: #052e16; border: 0; font-weight: 700; margin-top: 10px; width: 100%; }
+  .wset .chk { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+  #wMsg { min-height: 16px; margin-top: 6px; }
+  .wempty { text-align: center; padding: 18px 8px; border: 1px dashed var(--line); border-radius: 14px; font-size: 14px; color: var(--muted); line-height: 1.6; }
+
   /* QR 크게 보기 */
   #qrBig { position: fixed; inset: 0; background: rgba(2,6,23,.92); display: none; align-items: center; justify-content: center; flex-direction: column; gap: 18px; z-index: 10; cursor: zoom-out; }
   #qrBig.show { display: flex; }
   #qrBig .qr { width: min(72vh, 86vw); cursor: zoom-out; }
+  #qrBig .pair { display: flex; gap: 5vw; align-items: flex-start; }
+  #qrBig .pair > div { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  #qrBig .pair h3 { margin: 0; font-size: 28px; }
+  #qrBig.two .qr { width: min(60vh, 40vw); }
+  #qrBig .wbig { display: none; }
+  #qrBig.two .wbig { display: flex; }
   #qrBig p { font-size: 26px; margin: 0; font-weight: 700; }
   #qrBig .url { font-size: 18px; }
 </style>
@@ -132,8 +153,23 @@
 
 <div class="layout">
   <aside>
+   <div class="card" id="wifiCard">
+    <h2>📶 ① 와이파이 연결</h2>
+    <div id="wifiBody"></div>
+    <details class="wset" id="wset">
+      <summary>⚙ 와이파이 QR 설정</summary>
+      <label for="wSsid">와이파이 이름 <span id="wDetected"></span></label>
+      <input type="text" id="wSsid" autocomplete="off" spellcheck="false">
+      <label for="wPass">비밀번호</label>
+      <div class="pw"><input type="password" id="wPass" autocomplete="off"><button id="wEye" type="button">보기</button></div>
+      <label class="chk"><input type="checkbox" id="wShow"> 대시보드에 와이파이 QR 표시</label>
+      <button class="primary" id="wSave" type="button">저장</button>
+      <div id="wMsg"></div>
+      <div style="margin-top:6px;line-height:1.5">비밀번호는 이 PC에만 저장되고, 서버 PC 화면에만 보여요.</div>
+    </details>
+   </div>
    <div class="card">
-    <h2>📱 QR코드를 찍고 참여하세요</h2>
+    <h2 id="joinTitle">📱 QR코드를 찍고 참여하세요</h2>
     <div class="qr" id="qr" title="클릭하면 크게 보기"></div>
     <div class="url" id="url"></div>
     <div class="hint">
@@ -194,7 +230,12 @@
 </div>
 
 <div id="toasts"></div>
-<div id="qrBig"><p>📱 QR코드를 찍고 함께 걸어요!</p><div class="qr" id="qr2"></div><div class="url" id="url2"></div></div>
+<div id="qrBig"><p id="bigTitle">📱 QR코드를 찍고 함께 걸어요!</p>
+  <div class="pair">
+    <div class="wbig"><h3>① 와이파이 연결</h3><div class="qr" id="wqr2"></div><div class="url" id="wssid2"></div></div>
+    <div><h3 class="wbig">② 만보기 참여</h3><div class="qr" id="qr2"></div><div class="url" id="url2"></div></div>
+  </div>
+</div>
 
 <script>
 (() => {
@@ -227,11 +268,47 @@
     return n > AUTO_TWO_COL && w >= 760 ? 2 : 1;
   }
 
-  // QR / 접속 주소
-  fetch('/api/info').then(r => r.json()).then(info => {
-    $('qr').innerHTML = info.qrSvg; $('qr2').innerHTML = info.qrSvg;
-    $('url').textContent = info.joinUrl; $('url2').textContent = info.joinUrl;
-  });
+  // QR / 접속 주소 (와이파이 설정이 바뀌면 서버가 알려 줘서 다시 받음)
+  let wifiEdited = false;
+  function loadInfo() {
+    fetch('/api/info', { cache: 'no-store' }).then(r => r.json()).then(info => {
+      $('qr').innerHTML = info.qrSvg; $('qr2').innerHTML = info.qrSvg;
+      $('url').textContent = info.joinUrl; $('url2').textContent = info.joinUrl;
+      renderWifi(info.wifi);
+    }).catch(() => {});
+  }
+  function renderWifi(w) {
+    // 비밀번호가 없으면 QR을 띄우지 않음 (비밀번호 없는 개방형 와이파이일 때만 예외)
+    const open = w && !w.pass && /open|개방/i.test(w.auth || '') && w.ssid === w.detected;
+    const on = !!(w && w.show && w.ssid && w.qrSvg && (w.pass || open));
+    $('qrBig').classList.toggle('two', on);
+    $('joinTitle').textContent = on ? '📱 ② QR코드를 찍고 참여하세요' : '📱 QR코드를 찍고 참여하세요';
+    $('bigTitle').textContent = on ? '① 와이파이 연결 → ② 만보기 참여 순서로 찍어 주세요!' : '📱 QR코드를 찍고 함께 걸어요!';
+    if (!w) return;
+    if (on) {
+      $('wifiBody').innerHTML = `<div class="qr" id="wqr" title="클릭하면 크게 보기">${w.qrSvg}</div><div class="ssid">${esc(w.ssid)}</div>`
+        + `<div class="hint">카메라로 찍고 <b>"연결"</b>을 누르면 와이파이에 바로 접속돼요${w.pass ? '' : '<br>(비밀번호 없는 와이파이로 설정됨)'}</div>`;
+      $('wqr2').innerHTML = w.qrSvg; $('wssid2').textContent = w.ssid;
+      $('wqr').onclick = () => $('qrBig').classList.add('show');
+    } else {
+      $('wifiBody').innerHTML = `<div class="wempty">${w.show ? '아래 <b>⚙ 와이파이 QR 설정</b>에서<br>와이파이 이름과 비밀번호를 넣으면<br>학생들이 QR로 바로 접속할 수 있어요' : '와이파이 QR을 표시하지 않도록 설정했어요'}</div>`;
+      if (!w.pass && w.show) $('wset').open = true;
+    }
+    $('wDetected').textContent = w.detected ? `(지금 PC 연결: ${w.detected}${w.auth ? ', ' + w.auth : ''})` : '';
+    if (!wifiEdited) { $('wSsid').value = w.ssid; $('wPass').value = w.pass; $('wShow').checked = w.show; }
+  }
+  for (const id of ['wSsid', 'wPass']) $(id).addEventListener('input', () => { wifiEdited = true; $('wMsg').textContent = ''; });
+  $('wEye').onclick = () => { const t = $('wPass').type === 'password'; $('wPass').type = t ? 'text' : 'password'; $('wEye').textContent = t ? '숨기기' : '보기'; };
+  function saveWifi() {
+    const ssid = $('wSsid').value.trim(), pass = $('wPass').value;
+    if (!ssid) { $('wMsg').style.color = 'var(--bad)'; $('wMsg').textContent = '와이파이 이름을 입력해 주세요'; return; }
+    if (pass && pass.length < 8) { $('wMsg').style.color = 'var(--bad)'; $('wMsg').textContent = '비밀번호는 8자 이상이에요'; return; }
+    cmd({ type: 'wifi', ssid, pass, show: $('wShow').checked });
+  }
+  $('wSave').onclick = saveWifi;
+  $('wShow').onchange = () => { wifiEdited = true; saveWifi(); };
+  $('wPass').addEventListener('keydown', e => { if (e.key === 'Enter') saveWifi(); });
+  loadInfo();
   $('qr').onclick = () => $('qrBig').classList.add('show');
   $('qrBig').onclick = () => $('qrBig').classList.remove('show');
   document.addEventListener('keydown', e => { if (e.key === 'Escape') $('qrBig').classList.remove('show'); });
@@ -245,6 +322,13 @@
     ws.onmessage = e => {
       const m = JSON.parse(e.data);
       if (m.type === 'achieved') { toast(m.name, m.goal); return; }
+      if (m.type === 'info') { loadInfo(); return; }
+      if (m.type === 'wifiSaved') {
+        $('wMsg').style.color = m.ok ? 'var(--accent)' : 'var(--bad)';
+        $('wMsg').textContent = m.ok ? '✔ 저장했어요' : m.msg;
+        if (m.ok) { wifiEdited = false; $('wset').open = false; }
+        return;
+      }
       if (m.type !== 'state') return;
       if (typeof m.admin === 'boolean') { admin = m.admin; document.body.classList.toggle('admin', admin); }
       data = m; render();

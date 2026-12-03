@@ -108,6 +108,31 @@ try {
   Object.assign(state, JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')));
 } catch (_) { /* 첫 실행 */ }
 
+// 와이파이 접속 QR (학생이 카메라로 찍으면 학교 와이파이에 바로 연결)
+// 비밀번호는 이 PC의 data.json에만 저장되고, 서버 PC 대시보드에만 보여 줌
+if (!state.wifi || typeof state.wifi !== 'object') state.wifi = { ssid: '', pass: '', show: true };
+let detectedWifi = { ssid: '', auth: '' };
+
+function detectWifi() {
+  if (process.platform !== 'win32') return Promise.resolve(detectedWifi);
+  // chcp 65001: 한글 와이파이 이름도 깨지지 않게 UTF-8로 출력
+  return new Promise(resolve => exec('chcp 65001 >nul & netsh wlan show interfaces', { windowsHide: true }, (err, out) => {
+    if (!err) {
+      const ssid = (String(out).match(/^\s*SSID\s*:\s*(.+?)\s*$/m) || [])[1] || '';
+      const auth = (String(out).match(/^\s*(?:Authentication|인증)\s*:\s*(.+?)\s*$/m) || [])[1] || '';
+      detectedWifi = { ssid, auth };
+      if (ssid && !state.wifi.ssid) { state.wifi.ssid = ssid; dirtySave = true; }
+    }
+    resolve(detectedWifi);
+  }));
+}
+
+// 표준 와이파이 QR 형식: WIFI:T:WPA;S:이름;P:비밀번호;;  (특수문자 \ ; , : " 는 \ 로 이스케이프)
+function wifiQrText({ ssid, pass }) {
+  const e = v => String(v).replace(/([\\;,:"])/g, '\\$1');
+  return pass ? `WIFI:T:WPA;S:${e(ssid)};P:${e(pass)};;` : `WIFI:T:nopass;S:${e(ssid)};;`;
+}
+
 let dirtyBroadcast = false;
 let dirtySave = false;
 function markDirty() { dirtyBroadcast = true; dirtySave = true; }
@@ -143,8 +168,19 @@ async function handler(req, res) {
 
   if (p === '/api/info') {
     const qrSvg = await QRCode.toString(JOIN_URL, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+    const admin = isLocal(req);
+    const body = { joinUrl: JOIN_URL, qrSvg, admin, lan: LAN };
+    if (admin) {
+      await detectWifi();
+      const w = state.wifi;
+      body.wifi = {
+        ssid: w.ssid, pass: w.pass, show: w.show !== false,
+        detected: detectedWifi.ssid, auth: detectedWifi.auth,
+        qrSvg: w.ssid ? await QRCode.toString(wifiQrText(w), { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }) : '',
+      };
+    }
     res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify({ joinUrl: JOIN_URL, qrSvg, admin: isLocal(req), lan: LAN }));
+    res.end(JSON.stringify(body));
     return;
   }
 
@@ -265,6 +301,17 @@ wss.on('connection', (ws, req) => {
         delete state.participants[m.id];
         for (const s of walkerSockets.get(m.id) || []) send(s, { type: 'removed' });
         markDirty();
+      } else if (m.type === 'wifi') {
+        const ssid = String(m.ssid || '').trim();
+        const pass = String(m.pass || '');
+        if (Buffer.byteLength(ssid) > 32 || pass.length > 63 || (pass && pass.length < 8)) {
+          send(ws, { type: 'wifiSaved', ok: false, msg: '와이파이 이름은 32바이트 이하, 비밀번호는 8~63자여야 해요' });
+          return;
+        }
+        state.wifi = { ssid, pass, show: m.show !== false };
+        dirtySave = true;
+        for (const d of dashboards) if (d.admin) send(d, { type: 'info' });
+        send(ws, { type: 'wifiSaved', ok: true });
       } else if (m.type === 'goal') {
         const g = Math.round(Number(m.goal));
         if (g >= 100 && g <= 1000000) {
